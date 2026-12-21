@@ -50,7 +50,7 @@ abstract class GenerateWithExec : Exec() {
     }
 }
 
-abstract class DownloadAssets : DefaultTask() {
+abstract class DownloadModelResources : DefaultTask() {
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
@@ -58,14 +58,14 @@ abstract class DownloadAssets : DefaultTask() {
     abstract val models: ListProperty<String>
 
     @get:Input
-    abstract val assetPath: Property<String>
+    abstract val resourcePath: Property<String>
 
     @get:Inject
     abstract val execOperations: ExecOperations
 
     @TaskAction
     fun download() {
-        val output = outputDirectory.get().dir(assetPath.get()).asFile.apply { mkdirs() }
+        val output = outputDirectory.get().dir(resourcePath.get()).asFile.apply { mkdirs() }
         models.get().forEach { entry ->
             val (url, expectedHash) = entry.split(" ")
             val file = output.resolve(url.substringAfterLast('/'))
@@ -120,7 +120,7 @@ fun Project.generateBindings(engine: String) =
     }
 
 fun Project.downloadModels(engine: String, manifest: RegularFile) =
-    tasks.register<DownloadAssets>("fetchModels") {
+    tasks.register<DownloadModelResources>("fetchModels") {
         val modelManifest = providers.fileContents(manifest).asText
         models.set(modelManifest.map { contents ->
             (JsonSlurper().parseText(contents) as List<*>).map { entry ->
@@ -130,8 +130,8 @@ fun Project.downloadModels(engine: String, manifest: RegularFile) =
                     "${model.getValue("revision")}/${model.getValue("path")} ${model.getValue("sha256")}"
             }
         })
-        assetPath.set("chibi/$engine")
-        outputDirectory.set(layout.buildDirectory.dir("generated/chibi/assets"))
+        resourcePath.set("chibi/$engine")
+        outputDirectory.set(layout.buildDirectory.dir("generated/chibi/resources"))
     }
 
 configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) {
@@ -183,7 +183,7 @@ configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) 
         androidComponents.onVariants { variant ->
             variant.sources.kotlin?.addGeneratedSourceDirectory(generateKotlinBindings, GenerateWithExec::outputDirectory)
             variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRust, GenerateWithExec::outputDirectory)
-            variant.sources.assets?.addGeneratedSourceDirectory(fetchModels, DownloadAssets::outputDirectory)
+            variant.sources.resources?.addGeneratedSourceDirectory(fetchModels, DownloadModelResources::outputDirectory)
         }
 
         extensions.configure<PublishingExtension> {

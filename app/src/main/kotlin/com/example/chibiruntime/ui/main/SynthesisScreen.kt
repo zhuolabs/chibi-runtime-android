@@ -90,7 +90,7 @@ fun SynthesisScreen() {
                             try {
                                 val speaker = engine ?: run {
                                     status = "モデルを読み込み中"
-                                    withContext(Dispatchers.IO) { ChibiTts.load(context) }
+                                    withContext(Dispatchers.IO) { ChibiTts.load() }
                                         .also { engine = it }
                                 }
                                 status = "音声を合成中"

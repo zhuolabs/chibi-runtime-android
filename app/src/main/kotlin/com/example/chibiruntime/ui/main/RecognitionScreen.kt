@@ -74,7 +74,7 @@ fun RecognitionScreen() {
                 }
                 val recognizer = engine ?: run {
                     status = "モデルを読み込み中"
-                    withContext(Dispatchers.IO) { ChibiAsr.load(context) }.also { engine = it }
+                    withContext(Dispatchers.IO) { ChibiAsr.load() }.also { engine = it }
                 }
                 status = "認識中"
                 val (result, millis) = withContext(Dispatchers.Default) {

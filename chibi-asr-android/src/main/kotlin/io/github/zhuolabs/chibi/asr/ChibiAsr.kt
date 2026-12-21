@@ -19,13 +19,21 @@ class ChibiAsr private constructor(private val recognizer: Recognizer) {
     companion object {
         const val SAMPLE_RATE = 16_000
 
-        fun load(context: Context): ChibiAsr {
-            val weights = context.assets.open("chibi/asr/chibi-asr-int8.gguf").use { it.readBytes() }
+        /** Loads the recognition model bundled with the library. */
+        fun load(): ChibiAsr {
+            val loader = requireNotNull(ChibiAsr::class.java.classLoader)
+            val path = "chibi/asr/chibi-asr-int8.gguf"
+            val weights = checkNotNull(loader.getResourceAsStream(path)) {
+                "Missing Chibi ASR resource: $path"
+            }.use { it.readBytes() }
             return try {
                 ChibiAsr(Recognizer(weights))
             } catch (error: RecognitionException.Failed) {
                 throw IllegalStateException(error.reason, error)
             }
         }
+
+        @Deprecated("Use load()", ReplaceWith("load()"))
+        fun load(@Suppress("UNUSED_PARAMETER") context: Context): ChibiAsr = load()
     }
 }

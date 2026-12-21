@@ -2,6 +2,58 @@
 
 Rust 製の chibi-runtime を使う Android 向けのオフライン音声ライブラリです。日本語の音声合成・音声認識に対応し、各 AAR にモデルと JNI ライブラリを同梱します。
 
+## ライブラリの使い方
+
+Android アプリの `build.gradle.kts` に、必要なライブラリを追加します。対応端末は API 24 以上の arm64-v8a または x86_64 です。
+
+```kotlin
+dependencies {
+    implementation("io.github.zhuolabs:chibi-tts-android:0.1.0")
+    implementation("io.github.zhuolabs:chibi-asr-android:0.1.0")
+}
+```
+
+GitHub Release の Maven ZIP を展開し、`settings.gradle.kts` の `dependencyResolutionManagement.repositories` に展開先を追加します。たとえばプロジェクト直下の `chibi-maven/` に展開した場合は、次のように指定します。
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("chibi-maven") }
+    }
+}
+```
+
+ソースからローカルに公開した場合は、代わりに `mavenLocal()` を指定します。
+
+### 音声合成
+
+```kotlin
+import io.github.zhuolabs.chibi.tts.ChibiTts
+
+val tts = ChibiTts.load()
+val audio = tts.synthesize("今日はいい天気ですね。")
+// audio.pcm16 はモノラルの符号付き 16 ビット PCM（リトルエンディアン）
+// audio.sampleRate は Hz
+```
+
+### 音声認識
+
+```kotlin
+import io.github.zhuolabs.chibi.asr.ChibiAsr
+
+val asr = ChibiAsr.load()
+// recordingPcm16 は 16 kHz モノラルの PCM16（リトルエンディアン、最大30秒）
+val result = asr.recognize(recordingPcm16)
+println(result.text)
+println(result.kana)
+```
+
+`load()` は同梱モデルを Java リソースから読み込みます。モデルの初期化と推論はワーカースレッドで実行し、初期化したインスタンスを再利用してください。
+
+## モジュールとサンプル
+
 | モジュール | 用途 |
 | --- | --- |
 | `chibi-tts-binding` | Android 用の Rust JNI バインディング |
@@ -14,42 +66,19 @@ Rust 製の chibi-runtime を使う Android 向けのオフライン音声ライ
 
 ## Android のビルド
 
-JDK 17、Android SDK Platform 36、Build Tools 36.0.0、NDK 28.2.13676358、安定版の Rust と `curl` が必要です。対応端末は API 24 以上の arm64-v8a または x86_64 です。
+JDK 17、Android SDK Platform 36、Build Tools 36.0.0、NDK 28.2.13676358、安定版の Rust と `curl` が必要です。
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
 ./gradlew :app:assembleDebug
 ```
 
-Gradle が Cargo から UniFFI の Kotlin JNI ジェネレーターと cargo-ndk を導入し、対応 ABI の JNI ライブラリをビルドします。各ライブラリの `models.json` に固定した Hugging Face リビジョンからアセットを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
+Gradle が Cargo から UniFFI の Kotlin JNI ジェネレーターと cargo-ndk を導入し、対応 ABI の JNI ライブラリをビルドします。各ライブラリの `models.json` に固定した Hugging Face リビジョンからモデルを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
 
-## Maven
+両 AAR をローカル Maven リポジトリに公開する場合は、次のコマンドを使います。
 
 ```sh
 ./gradlew :chibi-tts-android:publishToMavenLocal :chibi-asr-android:publishToMavenLocal -PchibiVersion=0.1.0
-```
-
-`mavenLocal()` を参照するプロジェクトで、必要なライブラリを追加します。
-
-```kotlin
-implementation("io.github.zhuolabs:chibi-tts-android:0.1.0")
-implementation("io.github.zhuolabs:chibi-asr-android:0.1.0")
-```
-
-モデルの初期化と推論はワーカースレッドで実行します。初期化したインスタンスは再利用できます。
-
-```kotlin
-import io.github.zhuolabs.chibi.tts.ChibiTts
-import io.github.zhuolabs.chibi.asr.ChibiAsr
-
-val audio = ChibiTts.load(context).synthesize("今日はいい天気ですね。")
-// audio.pcm16 は符号付き 16 ビットのリトルエンディアン PCM
-// audio.sampleRate は Hz
-
-val result = ChibiAsr.load(context).recognize(recordingPcm16)
-// recordingPcm16 は 16 kHz モノラルの PCM16（リトルエンディアン、最大30秒）
-println(result.text)
-println(result.kana)
 ```
 
 ## GitHub Actions

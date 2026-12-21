@@ -18,17 +18,22 @@ class ChibiTts private constructor(private val speaker: Speaker) {
     }
 
     companion object {
-        /** Loads the models and pronunciation dictionary from the library assets. */
-        fun load(context: Context): ChibiTts {
-            val assets = context.assets
-            fun model(name: String) = assets.open("chibi/tts/$name").use { it.readBytes() }
-            val dictionary = assets.open("chibi/tts/words.tsv")
-                .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        /** Loads the models and pronunciation dictionary bundled with the library. */
+        fun load(): ChibiTts {
+            val loader = requireNotNull(ChibiTts::class.java.classLoader)
+            fun resource(name: String) = checkNotNull(loader.getResourceAsStream("chibi/tts/$name")) {
+                "Missing Chibi TTS resource: $name"
+            }
+            fun model(name: String) = resource(name).use { it.readBytes() }
+            val dictionary = resource("words.tsv").bufferedReader(Charsets.UTF_8).use { it.readText() }
             return try {
                 ChibiTts(Speaker(model("chibi-tts-int4.gguf"), model("chibi-yomi-int4.gguf"), dictionary))
             } catch (error: SynthesisException.Failed) {
                 throw IllegalStateException(error.reason, error)
             }
         }
+
+        @Deprecated("Use load()", ReplaceWith("load()"))
+        fun load(@Suppress("UNUSED_PARAMETER") context: Context): ChibiTts = load()
     }
 }

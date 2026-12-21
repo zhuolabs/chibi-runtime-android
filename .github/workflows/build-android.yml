@@ -63,7 +63,7 @@ jobs:
         if: inputs.update-version
         run: |
           for engine in tts asr; do
-            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-android/build/generated/chibi/assets/chibi/$engine" \
+            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-android/build/generated/chibi/resources/chibi/$engine" \
               cargo test --manifest-path "chibi-$engine-binding/Cargo.toml" --release --locked -- --ignored
           done
       - uses: actions/upload-artifact@v4
