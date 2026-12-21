@@ -34,4 +34,4 @@ rootProject.name = "Chibi Runtime"
 
 include(":app")
 
-include(":chibi-tts-android", ":chibi-tts-jvm", ":chibi-asr-kt")
+include(":chibi-tts-android", ":chibi-tts-jvm", ":chibi-asr-android", ":chibi-asr-jvm")

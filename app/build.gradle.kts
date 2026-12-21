@@ -46,7 +46,7 @@ kotlin {
 
 dependencies {
   implementation(project(":chibi-tts-android"))
-  implementation(project(":chibi-asr-kt"))
+  implementation(project(":chibi-asr-android"))
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   androidTestImplementation(composeBom)

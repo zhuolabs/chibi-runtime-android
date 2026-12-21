@@ -18,5 +18,5 @@ local.properties
 /.kotlin/
 
 /chibi-*-kt/build/
-/chibi-tts-android/build/
-/chibi-tts-jvm/build/
+/chibi-*-android/build/
+/chibi-*-jvm/build/

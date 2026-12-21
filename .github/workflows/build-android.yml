@@ -48,14 +48,22 @@ jobs:
       - run: rustup update stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: chibi-tts-binding
+          workspaces: |
+            chibi-tts-binding
+            chibi-asr-binding
           cache-bin: false
-      - name: Build and test TTS JAR on the host
-        run: ./gradlew :chibi-tts-jvm:smokeTest
+      - name: Build and test TTS and ASR JARs on the host
+        run: ./gradlew :chibi-tts-jvm:smokeTest :chibi-asr-jvm:smokeTest
       - uses: actions/upload-artifact@v4
         with:
-          name: chibi-desktop-${{ matrix.platform }}
+          name: chibi-desktop-tts-${{ matrix.platform }}
           path: chibi-tts-jvm/build/generated/chibi/desktopNatives/
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chibi-desktop-asr-${{ matrix.platform }}
+          path: chibi-asr-jvm/build/generated/chibi/desktopNatives/
           if-no-files-found: error
           overwrite: true
 
@@ -106,21 +114,20 @@ jobs:
           fi
           ./gradlew :app:assembleDebug \
             :chibi-tts-android:publishReleasePublicationToStagingRepository \
-            :chibi-asr-kt:publishReleasePublicationToStagingRepository \
+            :chibi-asr-android:publishReleasePublicationToStagingRepository \
             :chibi-tts-jvm:publishReleasePublicationToStagingRepository :chibi-tts-jvm:smokeTest \
+            :chibi-asr-jvm:publishReleasePublicationToStagingRepository :chibi-asr-jvm:smokeTest \
             "-PchibiVersion=$version" "-PchibiDesktopNatives=$RUNNER_TEMP/chibi-desktop"
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/chibi-runtime-sample.apk
-          for module in chibi-tts-android chibi-asr-kt chibi-tts-jvm; do
+          for module in chibi-tts-android chibi-asr-android chibi-tts-jvm chibi-asr-jvm; do
             (cd "$module/build/maven" && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
           done
       - name: Verify synthesis and recognition with updated models
         if: inputs.update-version
         run: |
           for engine in tts asr; do
-            module=chibi-tts-android
-            if [[ "$engine" == asr ]]; then module=chibi-asr-kt; fi
-            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/$module/build/generated/chibi/assets/chibi/$engine" \
+            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-android/build/generated/chibi/assets/chibi/$engine" \
               cargo test --manifest-path "chibi-$engine-binding/Cargo.toml" --release --locked -- --ignored
           done
       - uses: actions/upload-artifact@v4

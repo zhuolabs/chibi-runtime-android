@@ -61,7 +61,7 @@ def main():
     changed = False
     pins = rf'(git = "{re.escape(UPSTREAM)}", rev = ")[0-9a-f]{{40}}(")'
     for engine, expected_deps in ENGINES.items():
-        model_file = Path("chibi-tts-android/models.json" if engine == "tts" else "chibi-asr-kt/models.json")
+        model_file = Path(f"chibi-{engine}-android/models.json")
         models = json.loads(model_file.read_text())
         updated = update_models(models, catalog)
 
