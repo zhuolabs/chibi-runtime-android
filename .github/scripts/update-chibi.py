@@ -1,0 +1,87 @@
+"""Pin the latest upstream runtime and its compatible Hugging Face assets."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+UPSTREAM = "https://github.com/simulacra-inc/chibi-runtime.git"
+CATALOG = "https://raw.githubusercontent.com/simulacra-inc/chibi-runtime"
+MANIFEST = Path("chibi-runtime-binding/Cargo.toml")
+MODELS = Path("chibi-runtime-kt/models.json")
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def read_catalog(raw):
+    # The upstream module exports a JSON object preceded by a comment.
+    _, prefix, data = raw.partition("export default ")
+    if not prefix:
+        raise ValueError("No catalog export in upstream js/catalog.mjs")
+    return json.loads(data.strip().removesuffix(";"))["models"]
+
+
+def update_models(current, catalog):
+    by_repository = {model["repository"]: model for model in catalog}
+    updated = []
+    for entry in current:
+        model = by_repository[entry["repository"]]
+        asset, = (file for file in model["files"] if file["file"] == entry["path"])
+        revision, sha256 = model["revision"], asset["sha256"]
+        if not re.fullmatch(r"[0-9a-f]{40}", revision or ""):
+            raise ValueError(f"Missing pinned model revision for {entry['repository']}")
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256 or ""):
+            raise ValueError(f"Missing SHA-256 for {entry['path']}")
+        updated.append(dict(entry, revision=revision, sha256=sha256))
+    return updated
+
+
+def next_version(tags):
+    stable = [
+        tuple(map(int, match.groups()))
+        for tag in tags
+        if (match := re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag))
+    ]
+    if not stable:
+        return "0.1.0"
+    major, minor, patch = max(stable)
+    return f"{major}.{minor}.{patch + 1}"
+
+
+def main():
+    revision, ref = command("git", "ls-remote", "--exit-code", UPSTREAM, "HEAD").split()
+    if ref != "HEAD" or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Unexpected chibi-runtime HEAD")
+    catalog = read_catalog(command(
+        "curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
+        f"{CATALOG}/{revision}/js/catalog.mjs",
+    ))
+    models = json.loads(MODELS.read_text())
+    updated = update_models(models, catalog)
+
+    original = MANIFEST.read_text()
+    pins = rf'(git = "{re.escape(UPSTREAM)}", rev = ")[0-9a-f]{{40}}(")'
+    manifest, count = re.subn(pins, rf"\g<1>{revision}\g<2>", original)
+    if count != 3:
+        raise ValueError(f"Expected three chibi-runtime dependencies, found {count}")
+    if manifest != original:
+        MANIFEST.write_text(manifest)
+        subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(MANIFEST)],
+            stdout=subprocess.DEVNULL, check=True,
+        )
+    if updated != models:
+        MODELS.write_text(json.dumps(updated, indent=2) + "\n")
+
+    changed = manifest != original or updated != models
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print(f"changed={str(changed).lower()}", file=output)
+        if changed:
+            print(f"version={next_version(command('git', 'tag', '--list').splitlines())}", file=output)
+
+
+if __name__ == "__main__":
+    main()

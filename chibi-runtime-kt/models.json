@@ -1,0 +1,20 @@
+[
+  {
+    "repository": "simulacra-inc/chibi-tts",
+    "revision": "f1d97065f3bd87586e2af41aef24e9acc8569c95",
+    "path": "chibi-runtime/chibi-tts-int4.gguf",
+    "sha256": "1679d028b8a70e3fe5838b1b96be94ec3f97dd375dfd7122b038b9cdd1004fe2"
+  },
+  {
+    "repository": "simulacra-inc/chibi-yomi",
+    "revision": "d76d99c3c193db5bdd3086cb1723e80fb70749fd",
+    "path": "chibi-runtime/chibi-yomi-int4.gguf",
+    "sha256": "a3257c28c7c8666c9918bcd59e9865098d94382af58bb515198816bade85a873"
+  },
+  {
+    "repository": "simulacra-inc/chibi-yomi",
+    "revision": "d76d99c3c193db5bdd3086cb1723e80fb70749fd",
+    "path": "words.tsv",
+    "sha256": "81fe65501b38d1428b8b23b721163d4cd80a2add9789f30fa1b66f799c0e5c3e"
+  }
+]

@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -113,17 +114,15 @@ val buildRust by tasks.registering(GenerateWithExec::class) {
     environment("ANDROID_NDK_HOME", sdk.get().dir("ndk/$ndkRelease").asFile.absolutePath)
 }
 
-data class ModelFile(val repo: String, val revision: String, val path: String, val hash: String)
-val ttsRevision = "f1d97065f3bd87586e2af41aef24e9acc8569c95"
-val yomiRevision = "d76d99c3c193db5bdd3086cb1723e80fb70749fd"
-val modelFiles = listOf(
-    ModelFile("chibi-tts", ttsRevision, "chibi-runtime/chibi-tts-int4.gguf", "1679d028b8a70e3fe5838b1b96be94ec3f97dd375dfd7122b038b9cdd1004fe2"),
-    ModelFile("chibi-yomi", yomiRevision, "chibi-runtime/chibi-yomi-int4.gguf", "a3257c28c7c8666c9918bcd59e9865098d94382af58bb515198816bade85a873"),
-    ModelFile("chibi-yomi", yomiRevision, "words.tsv", "81fe65501b38d1428b8b23b721163d4cd80a2add9789f30fa1b66f799c0e5c3e"),
-)
+val modelManifest = providers.fileContents(layout.projectDirectory.file("models.json")).asText
 val fetchModels by tasks.registering(DownloadAssets::class) {
-    models.set(modelFiles.map { model ->
-        "https://huggingface.co/simulacra-inc/${model.repo}/resolve/${model.revision}/${model.path} ${model.hash}"
+    models.set(modelManifest.map { contents ->
+        (JsonSlurper().parseText(contents) as List<*>).map { entry ->
+            @Suppress("UNCHECKED_CAST")
+            val model = entry as Map<String, *>
+            "https://huggingface.co/${model.getValue("repository")}/resolve/" +
+                "${model.getValue("revision")}/${model.getValue("path")} ${model.getValue("sha256")}"
+        }
     })
     outputDirectory.set(generatedAssets)
 }

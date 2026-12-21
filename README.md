@@ -46,3 +46,9 @@ main への push と pull request で、インストール可能なデバッグ�
 - [chibi-tts](https://huggingface.co/simulacra-inc/chibi-tts)
 - [chibi-yomi](https://huggingface.co/simulacra-inc/chibi-yomi)
 - [UniFFI の Gradle 統合](https://mozilla.github.io/uniffi-rs/next/kotlin/gradle.html)
+
+### 依存関係の定期更新
+
+毎日 03:27 UTC（日本時間 12:27）に、公式 chibi-runtime の最新コミットと、そのコミットのモデルカタログを確認します。モデルの Hugging Face リビジョンと SHA-256 は `chibi-runtime-kt/models.json` で管理します。カタログに記載された組み合わせを使うため、ランタイムとモデルを同じ変更として検証できます。
+
+更新がある場合だけ、Cargo.lock を更新し、サンプル APK・Maven ZIP のビルドと実モデルでの合成テストを実行します。成功後に更新コミットとタグを push し、GitHub Release に成果物を添付します。初回は `v0.1.0`、以降は最新の安定版タグのパッチ番号を繰り上げます。Actions の「Update Chibi dependencies」から手動でも実行できます。タグの push 後に公開処理が失敗した場合は、同じ実行の失敗したジョブを再実行できます。

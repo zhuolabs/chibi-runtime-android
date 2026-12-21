@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      update-version:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -15,6 +20,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.update-version
+        with:
+          name: chibi-dependency-patch
+          path: ${{ runner.temp }}/chibi-update
+      - name: Apply dependency update
+        if: inputs.update-version
+        run: git apply "$RUNNER_TEMP/chibi-update/dependencies.patch"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,21 +45,29 @@ jobs:
           cache-bin: false
       - name: Build APK and Maven artifacts
         shell: bash
+        env:
+          UPDATE_VERSION: ${{ inputs.update-version }}
         run: |
           version=0.1.0-SNAPSHOT
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version="${GITHUB_REF_NAME#v}"
+          if [[ -n "$UPDATE_VERSION" || "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${UPDATE_VERSION:-${GITHUB_REF_NAME#v}}"
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           fi
           ./gradlew :app:assembleDebug :chibi-runtime-kt:publishReleasePublicationToStagingRepository "-PchibiVersion=$version"
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/chibi-runtime-sample.apk
           (cd chibi-runtime-kt/build/maven && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
+      - name: Verify synthesis with updated models
+        if: inputs.update-version
+        env:
+          CHIBI_MODEL_DIR: ${{ github.workspace }}/chibi-runtime-kt/build/generated/chibi/assets/chibi
+        run: cargo test --manifest-path chibi-runtime-binding/Cargo.toml --release --locked -- --ignored
       - uses: actions/upload-artifact@v4
         with:
           name: chibi-runtime-android
           path: dist/
           if-no-files-found: error
+          overwrite: true
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
