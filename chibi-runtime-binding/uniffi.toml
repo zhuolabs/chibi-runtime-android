@@ -1,4 +1,0 @@
-[bindings.kotlin]
-package_name = "io.github.zhuolabs.chibi.internal"
-cdylib_name = "chibi_runtime_binding"
-java_8_compatible = true

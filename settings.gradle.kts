@@ -34,4 +34,4 @@ rootProject.name = "Chibi Runtime"
 
 include(":app")
 
-include(":chibi-runtime-kt")
+include(":chibi-tts-kt", ":chibi-asr-kt")

@@ -36,7 +36,9 @@ jobs:
       - run: rustup update stable && rustup target add aarch64-linux-android x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: chibi-runtime-binding
+          workspaces: |
+            chibi-tts-binding
+            chibi-asr-binding
           cache-bin: false
       - name: Build APK and Maven artifacts
         shell: bash
@@ -48,15 +50,19 @@ jobs:
             version="${UPDATE_VERSION:-${GITHUB_REF_NAME#v}}"
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           fi
-          ./gradlew :app:assembleDebug :chibi-runtime-kt:publishReleasePublicationToStagingRepository "-PchibiVersion=$version"
+          ./gradlew :app:assembleDebug :chibi-tts-kt:publishReleasePublicationToStagingRepository :chibi-asr-kt:publishReleasePublicationToStagingRepository "-PchibiVersion=$version"
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/chibi-runtime-sample.apk
-          (cd chibi-runtime-kt/build/maven && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
-      - name: Verify synthesis with updated models
+          for engine in tts asr; do
+            (cd "chibi-$engine-kt/build/maven" && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
+          done
+      - name: Verify synthesis and recognition with updated models
         if: inputs.update-version
-        env:
-          CHIBI_MODEL_DIR: ${{ github.workspace }}/chibi-runtime-kt/build/generated/chibi/assets/chibi
-        run: cargo test --manifest-path chibi-runtime-binding/Cargo.toml --release --locked -- --ignored
+        run: |
+          for engine in tts asr; do
+            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-kt/build/generated/chibi/assets/chibi/$engine" \
+              cargo test --manifest-path "chibi-$engine-binding/Cargo.toml" --release --locked -- --ignored
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: chibi-runtime-android

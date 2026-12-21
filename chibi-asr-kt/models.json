@@ -1,0 +1,8 @@
+[
+  {
+    "repository": "simulacra-inc/chibi-asr",
+    "revision": "bee9f64dd4298ae1edae0ddcab22ff058512387f",
+    "path": "chibi-runtime/chibi-asr-int8.gguf",
+    "sha256": "bdf20f38572f970f72bda717acc3f0024db5cf0cf1217483dd848fe472cd50f1"
+  }
+]

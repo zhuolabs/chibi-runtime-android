@@ -1,10 +1,14 @@
 # Chibi Runtime for Android
 
-Rust 製の chibi-runtime を使い、端末上で日本語テキストを音声に変換する Android ライブラリと Compose サンプルです。モデルと辞書を AAR に同梱するため、インストール後はオフラインで利用できます。
+Rust 製の chibi-runtime を使い、端末上で日本語の音声合成と音声認識を実行する Android ライブラリです。各 AAR に対応するモデルを同梱しており、インストール後はオフラインで利用できます。
 
-- `chibi-runtime-binding` は公式リポジトリのリビジョンを固定した Cargo 依存を使う Rust ラッパーです。
-- `chibi-runtime-kt` は UniFFI の Kotlin JNI バインディング、ネイティブライブラリ、モデルを含む Maven 用 AAR です。
-- `app` では長さの異なる日本語プリセットや自分で入力した文章を再生できます。合成時間はモデル読み込みと再生を除いて計測します。
+| モジュール | 用途 |
+| --- | --- |
+| `chibi-tts-binding` / `chibi-tts-kt` | テキストから音声を合成 |
+| `chibi-asr-binding` / `chibi-asr-kt` | 16 kHz モノラル音声から表示テキストとカタカナの読みを認識 |
+| `app` | 音声合成と音声認識を切り替えて試せる Compose サンプル |
+
+サンプルの音声合成タブでは、日本語プリセットと自由入力を再生できます。音声認識タブでは、マイクを許可して最大30秒録音できます。どちらのタブも、モデルの読み込みを除いた処理時間を表示します。
 
 ## ビルド
 
@@ -15,40 +19,48 @@ rustup target add aarch64-linux-android x86_64-linux-android
 ./gradlew :app:assembleDebug
 ```
 
-Gradle が Cargo から `uniffi-bindgen-kotlin-jni` と `cargo-ndk` を導入し、Kotlin コードを生成して各 ABI の JNI ライブラリをビルドします。Hugging Face から固定リビジョンの chibi-tts int4、chibi-yomi int4、発音辞書を取得し、SHA-256 を検証して Android アセットに追加します。
+Gradle が Cargo から UniFFI の Kotlin JNI ジェネレーターと cargo-ndk を導入し、対応 ABI の JNI ライブラリをビルドします。各ライブラリの `models.json` に固定した Hugging Face リビジョンからアセットを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
 
 ## Maven
 
 ```sh
-./gradlew :chibi-runtime-kt:publishToMavenLocal -PchibiVersion=0.1.0
+./gradlew :chibi-tts-kt:publishToMavenLocal :chibi-asr-kt:publishToMavenLocal -PchibiVersion=0.1.0
 ```
 
-`mavenLocal()` を参照するプロジェクトで `implementation("io.github.zhuolabs:chibi-runtime-kt:0.1.0")` を追加します。モデルの初期化と合成はワーカースレッドで実行し、初期化済みのインスタンスを再利用できます。
+`mavenLocal()` を参照するプロジェクトで、必要なライブラリを追加します。
 
 ```kotlin
-import io.github.zhuolabs.chibi.ChibiRuntime
-
-val engine = ChibiRuntime.load(context)
-val audio = engine.synthesize("今日はいい天気ですね。")
-// audio.pcm16 はモノラルの符号付き 16 ビットのリトルエンディアン PCM
-// audio.sampleRate は Hz
+implementation("io.github.zhuolabs:chibi-tts-kt:0.1.0")
+implementation("io.github.zhuolabs:chibi-asr-kt:0.1.0")
 ```
 
-`publishReleasePublicationToStagingRepository` で `chibi-runtime-kt/build/maven` に Maven リポジトリを出力できます。
+モデルの初期化と推論はワーカースレッドで実行します。初期化したインスタンスは再利用できます。
+
+```kotlin
+import io.github.zhuolabs.chibi.tts.ChibiTts
+import io.github.zhuolabs.chibi.asr.ChibiAsr
+
+val audio = ChibiTts.load(context).synthesize("今日はいい天気ですね。")
+// audio.pcm16 は符号付き 16 ビットのリトルエンディアン PCM
+// audio.sampleRate は Hz
+
+val result = ChibiAsr.load(context).recognize(recordingPcm16)
+// recordingPcm16 は 16 kHz モノラルの PCM16（リトルエンディアン、最大30秒）
+println(result.text)
+println(result.kana)
+```
 
 ## GitHub Actions
 
-main への push と pull request で、インストール可能なデバッグ署名済みサンプル APK と Maven リポジトリの ZIP をビルドします。`v0.1.0` 形式のタグでは同じ成果物を GitHub Release に添付し、タグからライブラリの Maven バージョンを設定します。
+main への push と pull request でデバッグ署名済みのサンプル APK と、両ライブラリを収録した Maven ZIP を作成します。`v0.1.0` 形式のタグでは、同じ成果物を GitHub Release に添付します。
+
+毎日 03:27 UTC（日本時間 12:27）に公式 chibi-runtime の最新コミットとモデルカタログを確認します。差分がある場合は TTS・ASR の固定リビジョンを更新し、ビルドと実モデルを使ったテストが成功してからタグを push して GitHub Release を公開します。初回は `v0.1.0`、以降は最新安定版のパッチ番号を繰り上げます。「Update Chibi dependencies」から手動実行もできます。タグの push 後に公開処理が失敗した場合は、同じ実行の失敗したジョブを再実行できます。
 
 ## 上流プロジェクト
 
 - [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime)
+- [chibi-asr の紹介](https://nyosegawa.com/posts/chibi-asr/)
 - [chibi-tts](https://huggingface.co/simulacra-inc/chibi-tts)
 - [chibi-yomi](https://huggingface.co/simulacra-inc/chibi-yomi)
+- [chibi-asr](https://huggingface.co/simulacra-inc/chibi-asr)
 - [UniFFI の Gradle 統合](https://mozilla.github.io/uniffi-rs/next/kotlin/gradle.html)
-
-### 依存関係の定期更新
-
-毎日 03:27 UTC（日本時間 12:27）に、公式 chibi-runtime の最新コミットと、そのコミットのモデルカタログを確認します。モデルの Hugging Face リビジョンと SHA-256 は `chibi-runtime-kt/models.json` で管理します。カタログに記載された組み合わせを使うため、ランタイムとモデルを同じ変更として検証できます。
-
-更新がある場合だけ、Cargo.lock を更新し、サンプル APK・Maven ZIP のビルドと実モデルでの合成テストを実行します。成功後に更新コミットとタグを push し、GitHub Release に成果物を添付します。初回は `v0.1.0`、以降は最新の安定版タグのパッチ番号を繰り上げます。Actions の「Update Chibi dependencies」から手動でも実行できます。タグの push 後に公開処理が失敗した場合は、同じ実行の失敗したジョブを再実行できます。

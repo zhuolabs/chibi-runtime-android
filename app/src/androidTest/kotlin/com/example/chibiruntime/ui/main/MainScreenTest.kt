@@ -13,6 +13,14 @@ class MainScreenTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
+    fun switchesBetweenSynthesisAndRecognition() {
+        compose.onNodeWithText("音声認識").performClick()
+        compose.onNodeWithText("録音を開始").assertIsDisplayed()
+        compose.onNodeWithText("音声合成").performClick()
+        compose.onNodeWithText("短い").assertIsDisplayed()
+    }
+
+    @Test
     fun presetSynthesizesAndDisplaysElapsedTime() {
         compose.onNodeWithText("短い").assertIsDisplayed()
         compose.onNodeWithText("再生").performClick()

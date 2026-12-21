@@ -216,36 +216,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
-name = "chibi-core"
-version = "0.1.0"
-source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=2f92f5b1e471a8f871525d7263858e7fcabace5b#2f92f5b1e471a8f871525d7263858e7fcabace5b"
-
-[[package]]
-name = "chibi-runtime-binding"
-version = "0.1.0"
-dependencies = [
- "chibi-core",
- "chibi-tts",
- "chibi-yomi",
- "self_cell",
- "thiserror",
- "unicode-normalization",
- "uniffi",
- "uniffi-bindgen-kotlin-jni",
- "uniffi-bindgen-kotlin-jni-runtime",
-]
-
-[[package]]
-name = "chibi-tts"
-version = "0.1.0"
-source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=2f92f5b1e471a8f871525d7263858e7fcabace5b#2f92f5b1e471a8f871525d7263858e7fcabace5b"
-dependencies = [
- "chibi-core",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "chibi-yomi"
+name = "chibi-asr"
 version = "0.1.0"
 source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=2f92f5b1e471a8f871525d7263858e7fcabace5b#2f92f5b1e471a8f871525d7263858e7fcabace5b"
 dependencies = [
@@ -253,6 +224,24 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "chibi-asr-binding"
+version = "0.1.0"
+dependencies = [
+ "chibi-asr",
+ "chibi-core",
+ "self_cell",
+ "thiserror",
+ "uniffi",
+ "uniffi-bindgen-kotlin-jni",
+ "uniffi-bindgen-kotlin-jni-runtime",
+]
+
+[[package]]
+name = "chibi-core"
+version = "0.1.0"
+source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=2f92f5b1e471a8f871525d7263858e7fcabace5b#2f92f5b1e471a8f871525d7263858e7fcabace5b"
 
 [[package]]
 name = "clap"
@@ -727,12 +716,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tinyvec"
-version = "1.13.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
-
-[[package]]
 name = "toml"
 version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -776,15 +759,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "unicode-normalization"
-version = "0.1.26"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
-dependencies = [
- "tinyvec",
-]
 
 [[package]]
 name = "unicode-width"

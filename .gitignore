@@ -14,7 +14,7 @@
 .cxx
 local.properties
 
-/chibi-runtime-binding/target/
+/chibi-*-binding/target/
 /.kotlin/
 
-/chibi-runtime-kt/build/
+/chibi-*-kt/build/

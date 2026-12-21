@@ -8,8 +8,7 @@ import subprocess
 
 UPSTREAM = "https://github.com/simulacra-inc/chibi-runtime.git"
 CATALOG = "https://raw.githubusercontent.com/simulacra-inc/chibi-runtime"
-MANIFEST = Path("chibi-runtime-binding/Cargo.toml")
-MODELS = Path("chibi-runtime-kt/models.json")
+ENGINES = {"tts": 3, "asr": 2}
 
 
 def command(*args):
@@ -59,24 +58,29 @@ def main():
         "curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
         f"{CATALOG}/{revision}/js/catalog.mjs",
     ))
-    models = json.loads(MODELS.read_text())
-    updated = update_models(models, catalog)
-
-    original = MANIFEST.read_text()
+    changed = False
     pins = rf'(git = "{re.escape(UPSTREAM)}", rev = ")[0-9a-f]{{40}}(")'
-    manifest, count = re.subn(pins, rf"\g<1>{revision}\g<2>", original)
-    if count != 3:
-        raise ValueError(f"Expected three chibi-runtime dependencies, found {count}")
-    if manifest != original:
-        MANIFEST.write_text(manifest)
-        subprocess.run(
-            ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(MANIFEST)],
-            stdout=subprocess.DEVNULL, check=True,
-        )
-    if updated != models:
-        MODELS.write_text(json.dumps(updated, indent=2) + "\n")
+    for engine, expected_deps in ENGINES.items():
+        model_file = Path(f"chibi-{engine}-kt/models.json")
+        models = json.loads(model_file.read_text())
+        updated = update_models(models, catalog)
 
-    changed = manifest != original or updated != models
+        manifest_file = Path(f"chibi-{engine}-binding/Cargo.toml")
+        original = manifest_file.read_text()
+        manifest, count = re.subn(pins, rf"\g<1>{revision}\g<2>", original)
+        if count != expected_deps:
+            raise ValueError(f"Expected {expected_deps} dependencies in {manifest_file}, found {count}")
+        if manifest != original:
+            manifest_file.write_text(manifest)
+            subprocess.run(
+                ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(manifest_file)],
+                stdout=subprocess.DEVNULL, check=True,
+            )
+            changed = True
+        if updated != models:
+            model_file.write_text(json.dumps(updated, indent=2) + "\n")
+            changed = True
+
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(f"changed={str(changed).lower()}", file=output)
         if changed:
