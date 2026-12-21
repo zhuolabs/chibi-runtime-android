@@ -9,6 +9,7 @@ android {
   defaultConfig {
     applicationId = "io.github.zhuolabs.chibi.sample"
     minSdk = 24
+    ndk.abiFilters += listOf("arm64-v8a", "x86_64")
     targetSdk = 36
     versionCode = 1
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
