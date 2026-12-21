@@ -40,7 +40,7 @@ jobs:
   build:
     needs: prepare
     if: needs.prepare.outputs.changed == 'true'
-    uses: ./.github/workflows/android.yml
+    uses: ./.github/workflows/build-android.yml
     with:
       update-version: ${{ needs.prepare.outputs.version }}
 
