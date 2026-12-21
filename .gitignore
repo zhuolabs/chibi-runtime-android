@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+/chibi-runtime-binding/target/
+/.kotlin/
+
+/chibi-runtime-kt/build/

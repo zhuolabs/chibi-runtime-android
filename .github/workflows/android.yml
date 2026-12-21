@@ -1,0 +1,63 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - run: rustup update stable && rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: chibi-runtime-binding
+          cache-bin: false
+      - name: Build APK and Maven artifacts
+        shell: bash
+        run: |
+          version=0.1.0-SNAPSHOT
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          fi
+          ./gradlew :app:assembleDebug :chibi-runtime-kt:publishReleasePublicationToStagingRepository "-PchibiVersion=$version"
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/chibi-runtime-sample.apk
+          (cd chibi-runtime-kt/build/maven && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chibi-runtime-android
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chibi-runtime-android
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes

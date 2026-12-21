@@ -1,0 +1,21 @@
+[package]
+name = "chibi-runtime-binding"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+chibi-core = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "2f92f5b1e471a8f871525d7263858e7fcabace5b" }
+chibi-tts = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "2f92f5b1e471a8f871525d7263858e7fcabace5b" }
+chibi-yomi = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "2f92f5b1e471a8f871525d7263858e7fcabace5b" }
+self_cell = "1"
+thiserror = "2"
+unicode-normalization = "0.1"
+uniffi = { version = "=0.33.0", default-features = false }
+uniffi-bindgen-kotlin-jni-runtime = "=0.33.0"
+
+[build-dependencies]
+uniffi-bindgen-kotlin-jni = "=0.33.0"

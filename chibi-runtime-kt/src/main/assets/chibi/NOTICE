@@ -1,0 +1,7 @@
+Contains chibi-tts and chibi-yomi models and the chibi-yomi pronunciation dictionary
+distributed by Simulacra under the Apache License, Version 2.0.
+https://huggingface.co/simulacra-inc/chibi-tts
+https://huggingface.co/simulacra-inc/chibi-yomi
+
+The native library uses chibi-runtime by Simulacra.
+https://github.com/simulacra-inc/chibi-runtime

@@ -1,18 +1,18 @@
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
-  alias(libs.plugins.kotlin.serialization)
 }
 
 android {
   namespace = "com.example.chibiruntime"
-  compileSdk = 37
+  compileSdk = 36
   defaultConfig {
     applicationId = "io.github.zhuolabs.chibi.sample"
     minSdk = 24
-    targetSdk = 37
+    targetSdk = 36
     versionCode = 1
-    versionName = "1.0"
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    versionName = providers.gradleProperty("chibiVersion").getOrElse("0.1.0-SNAPSHOT")
   }
 
   buildTypes {
@@ -44,6 +44,7 @@ kotlin {
 }
 
 dependencies {
+  implementation(project(":chibi-runtime-kt"))
   val composeBom = platform(libs.androidx.compose.bom)
   implementation(composeBom)
   androidTestImplementation(composeBom)
@@ -77,8 +78,4 @@ dependencies {
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
 
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 }

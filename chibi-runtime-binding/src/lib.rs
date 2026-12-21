@@ -1,0 +1,206 @@
+mod frontend;
+
+use std::{collections::HashMap, sync::Arc};
+
+use chibi_core::gguf;
+use chibi_tts::model::{Model as VoiceModel, Options};
+use chibi_yomi::{layer1::layer1, model::Model as ReadingModel, words::Words};
+use unicode_normalization::UnicodeNormalization;
+
+uniffi::setup_scaffolding!();
+include!(concat!(
+    env!("OUT_DIR"),
+    "/uniffi_bindgen_kotlin_jni.uniffi.rs"
+));
+
+self_cell::self_cell! {
+    struct Voice {
+        owner: Vec<u8>,
+        #[covariant]
+        dependent: VoiceModel,
+    }
+}
+self_cell::self_cell! {
+    struct Reader {
+        owner: Vec<u8>,
+        #[covariant]
+        dependent: ReadingModel,
+    }
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum SynthesisError {
+    #[error("{reason}")]
+    Failed { reason: String },
+}
+
+impl From<String> for SynthesisError {
+    fn from(reason: String) -> Self {
+        Self::Failed { reason }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct Audio {
+    pub pcm16: Vec<u8>,
+    pub sample_rate: u32,
+}
+
+#[derive(uniffi::Object)]
+pub struct Speaker {
+    voice: Voice,
+    reader: Reader,
+    words: Words,
+    ids: HashMap<String, usize>,
+}
+
+#[uniffi::export]
+impl Speaker {
+    #[uniffi::constructor]
+    pub fn new(
+        voice: Vec<u8>,
+        reader: Vec<u8>,
+        dictionary: String,
+    ) -> Result<Arc<Self>, SynthesisError> {
+        let voice = Voice::try_new(voice, |bytes| VoiceModel::new(&gguf::read(bytes)?))?;
+        let reader = Reader::try_new(reader, |bytes| ReadingModel::new(&gguf::read(bytes)?))?;
+        let mut words = Words::default();
+        words.load(&dictionary)?;
+        let ids = voice
+            .borrow_dependent()
+            .config
+            .symbols
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(id, symbol)| (symbol, id))
+            .collect();
+        Ok(Arc::new(Self {
+            voice,
+            reader,
+            words,
+            ids,
+        }))
+    }
+
+    pub fn synthesize(&self, text: String) -> Result<Audio, SynthesisError> {
+        if text.chars().take(2001).count() > 2000 {
+            return Err("読み上げる文章は2000文字以内にしてください。"
+                .to_owned()
+                .into());
+        }
+        let normalized: String = text.nfkc().collect();
+        let mut samples = Vec::new();
+        for sentence in normalized.split_inclusive(['。', '!', '?', '…', '\n']) {
+            self.append_sentence(sentence.trim(), &mut samples)?;
+        }
+        if samples.is_empty() {
+            return Err("読み上げる日本語の文章を入力してください。"
+                .to_owned()
+                .into());
+        }
+        let peak = samples
+            .iter()
+            .fold(0.99_f32, |peak, sample| peak.max(sample.abs()));
+        let scale = 32767.0 * 0.99 / peak;
+        let pcm16 = samples
+            .into_iter()
+            .flat_map(|sample| ((sample * scale).round() as i16).to_le_bytes())
+            .collect();
+        Ok(Audio {
+            pcm16,
+            sample_rate: self.voice.borrow_dependent().config.sample_rate as u32,
+        })
+    }
+}
+
+impl Speaker {
+    fn append_sentence(&self, sentence: &str, samples: &mut Vec<f32>) -> Result<(), String> {
+        if !sentence.chars().any(char::is_alphanumeric) {
+            return Ok(());
+        }
+
+        let text = self.words.substitute(sentence);
+        let model = self.voice.borrow_dependent();
+        let read = self
+            .reader
+            .borrow_dependent()
+            .read(&text)
+            .and_then(|out| layer1(&text, &out.tokens, &out.long));
+        let layer = match read {
+            Ok(layer) if layer.symbols.len() <= model.config.max_tokens.saturating_sub(12) => layer,
+            other => {
+                let middle = sentence.chars().count().div_ceil(2);
+                let split = sentence.char_indices().nth(middle).map(|(index, _)| index);
+                let Some(split) = split else {
+                    return Err(other
+                        .err()
+                        .unwrap_or_else(|| "The reading exceeds the model limit".into()));
+                };
+                let (first, second) = sentence.split_at(split);
+                self.append_sentence(first, samples)?;
+                return self.append_sentence(second, samples);
+            }
+        };
+        if layer.symbols.len() <= 3 {
+            return Ok(());
+        }
+        let mut symbols = layer.symbols;
+        frontend::devoice(&mut symbols, &layer.pitch);
+        let unknown = self
+            .ids
+            .get("<unk>")
+            .copied()
+            .ok_or("Missing <unk> token")?;
+        let ids: Vec<_> = symbols
+            .iter()
+            .map(|symbol| self.ids.get(symbol).copied().unwrap_or(unknown))
+            .collect();
+        let pitch: Vec<_> = layer
+            .pitch
+            .into_iter()
+            .map(|value| {
+                if model.config.pitch_values == 3 && value == 3 {
+                    2
+                } else {
+                    value as usize
+                }
+            })
+            .collect();
+        let options = Options {
+            voice: 0,
+            speed: 1.0,
+            pitch_shift: 0.0,
+            pitch_range: 1.0,
+            seed: 0,
+        };
+        samples.extend(model.synthesize(&ids, &pitch, &options, None, None)?.audio);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::PathBuf};
+
+    #[test]
+    #[ignore = "requires chibi model assets, set CHIBI_MODEL_DIR"]
+    fn synthesizes_japanese_presets() {
+        let dir = PathBuf::from(std::env::var_os("CHIBI_MODEL_DIR").unwrap());
+        let speaker = Speaker::new(
+            fs::read(dir.join("chibi-tts-int4.gguf")).unwrap(),
+            fs::read(dir.join("chibi-yomi-int4.gguf")).unwrap(),
+            fs::read_to_string(dir.join("words.tsv")).unwrap(),
+        )
+        .unwrap();
+        let short = speaker.synthesize("おはようございます。".into()).unwrap();
+        let long = speaker.synthesize(
+            "雨が上がると、窓からやわらかな光が差し込みました。駅までの道には小さな水たまりがいくつもあり、青空が映っています。帰りには商店街のパン屋に寄って、明日の朝ごはんを買うつもりです。".into()
+        ).unwrap();
+        assert!(short.sample_rate > 0);
+        assert!(short.pcm16.len() > 2 && short.pcm16.iter().any(|&byte| byte != 0));
+        assert!(long.pcm16.len() > short.pcm16.len());
+        assert!(speaker.synthesize("。".into()).is_err());
+    }
+}

@@ -1,105 +1,169 @@
 package com.example.chibiruntime.ui.main
 
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation3.runtime.NavKey
-import com.example.chibiruntime.R
-import com.example.chibiruntime.data.DefaultDataRepository
-import com.example.chibiruntime.ui.theme.ChibiRuntimeTheme
+import io.github.zhuolabs.chibi.ChibiRuntime
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+
+private val presets = linkedMapOf(
+    "短い" to "おはようございます。",
+    "ふつう" to "今日はいい天気ですね。少し早めに家を出て、駅まで歩いてみましょう。",
+    "少し長い" to "雨が上がると、窓からやわらかな光が差し込みました。" +
+        "駅までの道には小さな水たまりがいくつもあり、青空が映っています。" +
+        "帰りには商店街のパン屋に寄って、明日の朝ごはんを買うつもりです。",
+)
 
 @Composable
-fun MainScreen(
-  onItemClick: (NavKey) -> Unit,
-  modifier: Modifier = Modifier,
-  viewModel: MainScreenViewModel = viewModel { MainScreenViewModel(DefaultDataRepository()) },
-) {
-  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-  when (val state = uiState) {
-    MainScreenUiState.Loading -> {
-      Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-      ) {
-        CircularProgressIndicator()
-      }
+fun MainScreen() {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var engine by remember { mutableStateOf<ChibiRuntime?>(null) }
+    var text by rememberSaveable { mutableStateOf(presets.values.first()) }
+    var milliseconds by rememberSaveable { mutableStateOf<Long?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var playback by remember { mutableStateOf<Job?>(null) }
+
+    Scaffold { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Chibi Runtime", style = MaterialTheme.typography.headlineMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                presets.forEach { (label, sentence) ->
+                    FilterChip(selected = text == sentence, onClick = { text = sentence }, label = { Text(label) })
+                }
+            }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("読み上げる文章") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 4,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    enabled = text.isNotBlank() && playback == null,
+                    onClick = {
+                        val input = text
+                        milliseconds = null
+                        error = null
+                        playback = scope.launch {
+                            var wav: File? = null
+                            try {
+                                val speaker = engine ?: run {
+                                    status = "モデルを読み込み中"
+                                    withContext(Dispatchers.IO) { ChibiRuntime.load(context) }
+                                        .also { engine = it }
+                                }
+                                status = "音声を合成中"
+                                val (audio, elapsedMs) = withContext(Dispatchers.Default) {
+                                    val start = TimeSource.Monotonic.markNow()
+                                    val audio = speaker.synthesize(input)
+                                    audio to start.elapsedNow().inWholeMilliseconds
+                                }
+                                milliseconds = elapsedMs
+                                val file = File.createTempFile("chibi-", ".wav", context.cacheDir)
+                                wav = file
+                                withContext(Dispatchers.IO) { writeWav(file, audio) }
+                                status = "再生中"
+                                playWav(file)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: "音声を再生できませんでした。"
+                            } finally {
+                                wav?.delete()
+                                status = null
+                                playback = null
+                            }
+                        }
+                    },
+                ) { Text("再生") }
+                if (status == "再生中") {
+                    Button(onClick = { playback?.cancel() }) { Text("停止") }
+                }
+            }
+            status?.let {
+                if (it != "再生中") CircularProgressIndicator()
+                Text(it)
+            }
+            milliseconds?.let { Text("合成時間  $it ms") }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
     }
-    is MainScreenUiState.Success -> {
-      MainScreen(data = state.data, modifier = modifier)
-    }
-    is MainScreenUiState.Error -> {
-      Text("Error loading data: ${state.throwable.message}")
-    }
-  }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun MainScreen(data: List<String>, modifier: Modifier = Modifier) {
-  Scaffold(
-    modifier = modifier,
-    topBar = {
-      CenterAlignedTopAppBar(
-        title = { Text(stringResource(R.string.app_name)) },
-        colors = TopAppBarDefaults.topAppBarColors(
-          containerColor = MaterialTheme.colorScheme.primaryContainer,
-          titleContentColor = MaterialTheme.colorScheme.primary
+private fun writeWav(file: File, audio: ChibiRuntime.Audio) {
+    val data = audio.pcm16
+    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        .put("RIFF".toByteArray()).putInt(36 + data.size).put("WAVEfmt ".toByteArray())
+        .putInt(16).putShort(1).putShort(1).putInt(audio.sampleRate)
+        .putInt(audio.sampleRate * 2).putShort(2).putShort(16)
+        .put("data".toByteArray()).putInt(data.size)
+    file.outputStream().buffered().use {
+        it.write(header.array())
+        it.write(data)
+    }
+}
+
+private suspend fun playWav(file: File) {
+    val player = MediaPlayer()
+    try {
+        player.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
         )
-      )
+        player.setDataSource(file.absolutePath)
+        suspendCancellableCoroutine { continuation ->
+            player.setOnPreparedListener { if (continuation.isActive) it.start() }
+            player.setOnCompletionListener { if (continuation.isActive) continuation.resume(Unit) }
+            player.setOnErrorListener { _, _, _ ->
+                if (continuation.isActive) {
+                    continuation.resumeWithException(IllegalStateException("音声を再生できませんでした。"))
+                }
+                true
+            }
+            player.prepareAsync()
+        }
+    } finally {
+        player.release()
     }
-  ) { innerPadding ->
-
-    // App Content
-
-    Column(
-      modifier = Modifier.padding(innerPadding),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      data.forEach { Greeting(it) }
-      Button(
-        modifier = Modifier.padding(24.dp, 24.dp),
-        onClick = { /* Button clicked */ }
-      ) {
-        Text("OK")
-      }
-
-      // TODO: Extend app UI with more Jetpack Compose UI elements here
-
-    }
-  }
 }
-
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-  Text(
-    text = "Hello $name !",
-    modifier = modifier.padding(16.dp, 16.dp),
-    style = MaterialTheme.typography.bodyLarge
-  )
-}
-
-@Preview(showBackground = true, showSystemUi = true)
-@Composable
-fun MainScreenPreview() {
-  ChibiRuntimeTheme { MainScreen(listOf("Android")) }
-}
-

@@ -33,3 +33,5 @@ plugins {
 rootProject.name = "Chibi Runtime"
 
 include(":app")
+
+include(":chibi-runtime-kt")
