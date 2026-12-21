@@ -1,16 +1,18 @@
-# Chibi Runtime for Android
+# Chibi Runtime for Kotlin
 
-Rust 製の chibi-runtime を使い、端末上で日本語の音声合成と音声認識を実行する Android ライブラリです。各 AAR に対応するモデルを同梱しており、インストール後はオフラインで利用できます。
+Rust 製の chibi-runtime を使うオフライン音声ライブラリです。日本語の音声合成は Android とデスクトップ JVM に、音声認識は Android に対応します。AAR と JAR は、それぞれの用途に必要なモデルと JNI ライブラリを同梱します。
 
 | モジュール | 用途 |
 | --- | --- |
-| `chibi-tts-binding` / `chibi-tts-kt` | テキストから音声を合成 |
+| `chibi-tts-binding` | Android・JVM 共通の Rust JNI バインディング |
+| `chibi-tts-android` | Android 用の音声合成 AAR |
+| `chibi-tts-jvm` | デスクトップ JVM 用の音声合成 JAR |
 | `chibi-asr-binding` / `chibi-asr-kt` | 16 kHz モノラル音声から表示テキストとカタカナの読みを認識 |
 | `app` | 音声合成と音声認識を切り替えて試せる Compose サンプル |
 
 サンプルの音声合成タブでは、日本語プリセットと自由入力を再生できます。音声認識タブでは、マイクを許可して最大30秒録音できます。どちらのタブも、モデルの読み込みを除いた処理時間を表示します。
 
-## ビルド
+## Android のビルド
 
 JDK 17、Android SDK Platform 36、Build Tools 36.0.0、NDK 28.2.13676358、安定版の Rust と `curl` が必要です。対応端末は API 24 以上の arm64-v8a または x86_64 です。
 
@@ -21,17 +23,36 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 Gradle が Cargo から UniFFI の Kotlin JNI ジェネレーターと cargo-ndk を導入し、対応 ABI の JNI ライブラリをビルドします。各ライブラリの `models.json` に固定した Hugging Face リビジョンからアセットを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
 
+## デスクトップ JVM のビルド
+
+JDK 17、安定版の Rust、`curl` が必要です。ローカルの `jar` と `publishToMavenLocal` は、ビルドしたホスト用 JNI とモデルを JAR に同梱します。
+
+```sh
+./gradlew :chibi-tts-jvm:smokeTest :chibi-tts-jvm:publishToMavenLocal -PchibiVersion=0.1.0
+```
+
+GitHub Actions の Maven ZIP に入る JVM JAR は Linux（glibc）、macOS の x86_64・ARM64 と Windows の x86_64 をまとめて収録します。実行時にモデルを JAR から読み込み、実行環境に対応する JNI ライブラリを一時ディレクトリに展開します。
+
 ## Maven
 
 ```sh
-./gradlew :chibi-tts-kt:publishToMavenLocal :chibi-asr-kt:publishToMavenLocal -PchibiVersion=0.1.0
+./gradlew :chibi-tts-android:publishToMavenLocal :chibi-asr-kt:publishToMavenLocal -PchibiVersion=0.1.0
 ```
 
 `mavenLocal()` を参照するプロジェクトで、必要なライブラリを追加します。
 
 ```kotlin
-implementation("io.github.zhuolabs:chibi-tts-kt:0.1.0")
+implementation("io.github.zhuolabs:chibi-tts-android:0.1.0")
 implementation("io.github.zhuolabs:chibi-asr-kt:0.1.0")
+```
+
+デスクトップでは `implementation("io.github.zhuolabs:chibi-tts-jvm:0.1.0")` を使います。
+
+```kotlin
+import io.github.zhuolabs.chibi.tts.ChibiTts
+
+val tts = ChibiTts.load()
+val audio = tts.synthesize("今日はいい天気ですね。")
 ```
 
 モデルの初期化と推論はワーカースレッドで実行します。初期化したインスタンスは再利用できます。
@@ -52,7 +73,7 @@ println(result.kana)
 
 ## GitHub Actions
 
-main への push と pull request でデバッグ署名済みのサンプル APK と、両ライブラリを収録した Maven ZIP を作成します。`v0.1.0` 形式のタグでは、同じ成果物を GitHub Release に添付します。
+main への push と pull request でデバッグ署名済みのサンプル APK と、Android 用 AAR 2種と JVM 用 JAR を収録した Maven ZIP を作成します。`v0.1.0` 形式のタグでは、同じ成果物を GitHub Release に添付します。
 
 毎日 03:27 UTC（日本時間 12:27）に公式 chibi-runtime の最新コミットとモデルカタログを確認します。差分がある場合は TTS・ASR の固定リビジョンを更新し、ビルドと実モデルを使ったテストが成功してからタグを push して GitHub Release を公開します。初回は `v0.1.0`、以降は最新安定版のパッチ番号を繰り上げます。「Update Chibi dependencies」から手動実行もできます。タグの push 後に公開処理が失敗した場合は、同じ実行の失敗したジョブを再実行できます。
 

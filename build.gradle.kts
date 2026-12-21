@@ -15,6 +15,7 @@ plugins {
   alias(libs.plugins.android.application) apply false
   alias(libs.plugins.android.library) apply false
   alias(libs.plugins.compose.compiler) apply false
+  alias(libs.plugins.kotlin.jvm) apply false
 }
 
 abstract class GenerateWithExec : Exec() {
@@ -29,6 +30,13 @@ abstract class GenerateWithExec : Exec() {
     @get:Optional
     abstract val sharedPackage: Property<String>
 
+    @get:Input
+    abstract val desktopLoader: Property<Boolean>
+
+    init {
+        desktopLoader.convention(false)
+    }
+
     @TaskAction
     override fun exec() {
         val output = outputDirectory.get().asFile
@@ -37,9 +45,16 @@ abstract class GenerateWithExec : Exec() {
         // UniFFI 0.33 hardcodes its shared Kotlin/JNI package. Each AAR needs its own copy.
         sharedPackage.orNull?.let { packageName ->
             output.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { source ->
-                source.writeText(source.readText()
+                var code = source.readText()
                     .replace("package uniffi\n", "package $packageName\n")
-                    .replace(Regex("""(?<![\w.])uniffi\."""), "$packageName."))
+                    .replace(Regex("""(?<![\w.])uniffi\."""), "$packageName.")
+                if (desktopLoader.get() &&
+                    source.relativeTo(output).invariantSeparatorsPath == "uniffi/Uniffi.kt") {
+                    val nativeLoad = "System.loadLibrary(\"chibi_tts_binding\")"
+                    check(nativeLoad in code) { "UniFFI no longer generates the expected TTS loader" }
+                    code = code.replace(nativeLoad, "io.github.zhuolabs.chibi.tts.JvmNativeLibrary.load()")
+                }
+                source.writeText(code)
             }
         }
         // cargo-ndk also copies shared-library outputs from upstream Wasm crates.
@@ -99,36 +114,64 @@ fun cargoTool(crate: String, version: String) = tasks.register<Exec>("install-$c
 val installBindgen = cargoTool("uniffi-bindgen-kotlin-jni", "0.33.0")
 val installNdk = cargoTool("cargo-ndk", "4.1.2")
 
-configure(listOf(project(":chibi-tts-kt"), project(":chibi-asr-kt"))) {
+fun Project.bindingSources(engine: String) = files(
+    fileTree(rootProject.layout.projectDirectory.dir("chibi-$engine-binding")) {
+        include("Cargo.toml", "Cargo.lock", "uniffi.toml", "build.rs", "src/**")
+    },
+    rootProject.file("gradle/uniffi-build.rs"),
+)
+
+fun Project.generateBindings(engine: String, desktop: Boolean = false) =
+    tasks.register<GenerateWithExec>("generateKotlinBindings") {
+        val bindingName = "chibi-$engine-binding"
+        val output = layout.buildDirectory.dir("generated/chibi/kotlin")
+        dependsOn(installBindgen)
+        sharedPackage.set("chibi${engine}uniffi")
+        desktopLoader.set(desktop)
+        inputs.files(bindingSources(engine))
+        outputDirectory.set(output)
+        workingDir(rootProject.layout.projectDirectory.dir(bindingName))
+        commandLine(installBindgen.get().outputs.files.singleFile,
+            "bindings", "src:$bindingName", output.get().asFile)
+    }
+
+fun Project.downloadModels(engine: String, manifest: RegularFile) =
+    tasks.register<DownloadAssets>("fetchModels") {
+        val modelManifest = providers.fileContents(manifest).asText
+        models.set(modelManifest.map { contents ->
+            (JsonSlurper().parseText(contents) as List<*>).map { entry ->
+                @Suppress("UNCHECKED_CAST")
+                val model = entry as Map<String, *>
+                "https://huggingface.co/${model.getValue("repository")}/resolve/" +
+                    "${model.getValue("revision")}/${model.getValue("path")} ${model.getValue("sha256")}"
+            }
+        })
+        assetPath.set("chibi/$engine")
+        outputDirectory.set(layout.buildDirectory.dir("generated/chibi/assets"))
+    }
+
+project(":chibi-tts-jvm") {
+    generateBindings("tts", desktop = true)
+    downloadModels("tts", rootProject.layout.projectDirectory.file("chibi-tts-android/models.json"))
+}
+
+configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-kt"))) {
     pluginManager.withPlugin("maven-publish") {
-        val engine = project.name.removePrefix("chibi-").removeSuffix("-kt")
+        val engine = project.name.split('-')[1]
         val bindingName = "chibi-$engine-binding"
         val binding = rootProject.layout.projectDirectory.dir(bindingName)
-        val generatedKotlin = layout.buildDirectory.dir("generated/chibi/kotlin")
         val generatedJni = layout.buildDirectory.dir("generated/chibi/jniLibs")
-        val generatedAssets = layout.buildDirectory.dir("generated/chibi/assets")
         val androidComponents = extensions.getByType<LibraryAndroidComponentsExtension>()
         val sdk = androidComponents.sdkComponents.sdkDirectory
         val ndkRelease = "28.2.13676358"
         val minAndroidApi = 24
         val abis = listOf("arm64-v8a", "x86_64")
-        val rustSources = fileTree(binding) {
-            include("Cargo.toml", "Cargo.lock", "uniffi.toml", "build.rs", "src/**")
-        }
-
-        val generateKotlinBindings by tasks.registering(GenerateWithExec::class) {
-            dependsOn(installBindgen)
-            sharedPackage.set("chibi${engine}uniffi")
-            inputs.files(rustSources, rootProject.file("gradle/uniffi-build.rs"))
-            outputDirectory.set(generatedKotlin)
-            workingDir(binding)
-            commandLine(installBindgen.map { it.outputs.files.singleFile }.get(),
-                "bindings", "src:$bindingName", generatedKotlin.get().asFile)
-        }
+        val generateKotlinBindings = generateBindings(engine)
+        val fetchModels = downloadModels(engine, layout.projectDirectory.file("models.json"))
 
         val buildRust by tasks.registering(GenerateWithExec::class) {
             dependsOn(installNdk)
-            inputs.files(rustSources, rootProject.file("gradle/uniffi-build.rs"))
+            inputs.files(bindingSources(engine))
             inputs.property("ndkVersion", ndkRelease)
             inputs.property("androidApi", minAndroidApi)
             inputs.property("abis", abis)
@@ -141,20 +184,6 @@ configure(listOf(project(":chibi-tts-kt"), project(":chibi-asr-kt"))) {
             commandLine(listOf("cargo", "ndk") +
                 abiArgs + listOf("--platform", minAndroidApi, "-o", generatedJni.get().asFile, "build", "--release", "--locked"))
             environment("ANDROID_NDK_HOME", sdk.get().dir("ndk/$ndkRelease").asFile.absolutePath)
-        }
-
-        val modelManifest = providers.fileContents(layout.projectDirectory.file("models.json")).asText
-        val fetchModels by tasks.registering(DownloadAssets::class) {
-            models.set(modelManifest.map { contents ->
-                (JsonSlurper().parseText(contents) as List<*>).map { entry ->
-                    @Suppress("UNCHECKED_CAST")
-                    val model = entry as Map<String, *>
-                    "https://huggingface.co/${model.getValue("repository")}/resolve/" +
-                        "${model.getValue("revision")}/${model.getValue("path")} ${model.getValue("sha256")}"
-                }
-            })
-            assetPath.set("chibi/$engine")
-            outputDirectory.set(generatedAssets)
         }
 
         extensions.configure<LibraryExtension> {

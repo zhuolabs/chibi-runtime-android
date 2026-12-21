@@ -11,7 +11,56 @@ permissions:
   contents: read
 
 jobs:
+  desktop-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+          - runner: macos-15
+            platform: macos-aarch64
+          - runner: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: inputs.update-version
+        with:
+          name: chibi-dependency-patch
+          path: ${{ runner.temp }}/chibi-update
+      - name: Apply dependency update
+        if: inputs.update-version
+        run: git apply "$RUNNER_TEMP/chibi-update/dependencies.patch"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: rustup update stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: chibi-tts-binding
+          cache-bin: false
+      - name: Build and test TTS JAR on the host
+        run: ./gradlew :chibi-tts-jvm:smokeTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chibi-desktop-${{ matrix.platform }}
+          path: chibi-tts-jvm/build/generated/chibi/desktopNatives/
+          if-no-files-found: error
+          overwrite: true
+
   build:
+    needs: desktop-native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +89,11 @@ jobs:
             chibi-tts-binding
             chibi-asr-binding
           cache-bin: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chibi-desktop-*
+          path: ${{ runner.temp }}/chibi-desktop
+          merge-multiple: true
       - name: Build APK and Maven artifacts
         shell: bash
         env:
@@ -50,17 +104,23 @@ jobs:
             version="${UPDATE_VERSION:-${GITHUB_REF_NAME#v}}"
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
           fi
-          ./gradlew :app:assembleDebug :chibi-tts-kt:publishReleasePublicationToStagingRepository :chibi-asr-kt:publishReleasePublicationToStagingRepository "-PchibiVersion=$version"
+          ./gradlew :app:assembleDebug \
+            :chibi-tts-android:publishReleasePublicationToStagingRepository \
+            :chibi-asr-kt:publishReleasePublicationToStagingRepository \
+            :chibi-tts-jvm:publishReleasePublicationToStagingRepository :chibi-tts-jvm:smokeTest \
+            "-PchibiVersion=$version" "-PchibiDesktopNatives=$RUNNER_TEMP/chibi-desktop"
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/chibi-runtime-sample.apk
-          for engine in tts asr; do
-            (cd "chibi-$engine-kt/build/maven" && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
+          for module in chibi-tts-android chibi-asr-kt chibi-tts-jvm; do
+            (cd "$module/build/maven" && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
           done
       - name: Verify synthesis and recognition with updated models
         if: inputs.update-version
         run: |
           for engine in tts asr; do
-            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-kt/build/generated/chibi/assets/chibi/$engine" \
+            module=chibi-tts-android
+            if [[ "$engine" == asr ]]; then module=chibi-asr-kt; fi
+            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/$module/build/generated/chibi/assets/chibi/$engine" \
               cargo test --manifest-path "chibi-$engine-binding/Cargo.toml" --release --locked -- --ignored
           done
       - uses: actions/upload-artifact@v4
