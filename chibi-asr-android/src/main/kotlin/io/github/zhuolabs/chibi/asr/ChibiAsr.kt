@@ -1,6 +1,5 @@
 package io.github.zhuolabs.chibi.asr
 
-import android.content.Context
 import io.github.zhuolabs.chibi.asr.internal.RecognitionException
 import io.github.zhuolabs.chibi.asr.internal.Recognizer
 
@@ -32,8 +31,5 @@ class ChibiAsr private constructor(private val recognizer: Recognizer) {
                 throw IllegalStateException(error.reason, error)
             }
         }
-
-        @Deprecated("Use load()", ReplaceWith("load()"))
-        fun load(@Suppress("UNUSED_PARAMETER") context: Context): ChibiAsr = load()
     }
 }

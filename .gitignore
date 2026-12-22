@@ -17,5 +17,4 @@ local.properties
 /chibi-*-binding/target/
 /.kotlin/
 
-/chibi-*-kt/build/
 /chibi-*-android/build/

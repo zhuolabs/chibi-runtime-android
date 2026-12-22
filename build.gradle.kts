@@ -1,5 +1,4 @@
 import groovy.json.JsonSlurper
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -34,7 +33,9 @@ abstract class GenerateWithExec : Exec() {
         val output = outputDirectory.get().asFile
         output.deleteRecursively()
         super.exec()
-        // UniFFI 0.33 hardcodes its shared Kotlin/JNI package. Each AAR needs its own copy.
+        // uniffi.toml sets the component package. UniFFI 0.33 always emits the shared
+        // support classes in uniffi, so scope those to the engine to avoid duplicate classes.
+        // The Rust generator applies the matching JNI names in gradle/uniffi-build.rs.
         sharedPackage.orNull?.let { packageName ->
             output.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { source ->
                 source.writeText(source.readText()
@@ -86,18 +87,28 @@ abstract class DownloadModelResources : DefaultTask() {
     }
 }
 
-
 val cargoTools = layout.buildDirectory.dir("cargo-tools")
 val windows = System.getProperty("os.name").startsWith("Windows")
 
-fun cargoTool(crate: String, version: String) = tasks.register<Exec>("install-$crate") {
+fun cargoTool(crate: String, version: Provider<String>) = tasks.register<Exec>("install-$crate") {
     inputs.property("version", version)
     outputs.file(cargoTools.map { it.file("bin/$crate" + if (windows) ".exe" else "") })
-    commandLine("cargo", "install", crate, "--version", version, "--locked", "--root", cargoTools.get().asFile)
+    commandLine("cargo", "install", crate, "--version", version.get(), "--locked", "--root", cargoTools.get().asFile)
 }
 
-val installBindgen = cargoTool("uniffi-bindgen-kotlin-jni", "0.33.0")
-val installNdk = cargoTool("cargo-ndk", "4.1.2")
+fun bindgenVersion(engine: String) =
+    providers.fileContents(layout.projectDirectory.file("chibi-$engine-binding/Cargo.toml")).asText.map { manifest ->
+        checkNotNull(Regex("""(?m)^uniffi-bindgen-kotlin-jni\s*=\s*"(=[^"]+)"[ \t]*(?:#.*)?$""").find(manifest)) {
+            "Pin uniffi-bindgen-kotlin-jni in chibi-$engine-binding/Cargo.toml"
+        }.groupValues[1]
+    }
+
+val bindgenVersion = bindgenVersion("tts").zip(bindgenVersion("asr")) { tts, asr ->
+    check(tts == asr) { "TTS and ASR must use the same UniFFI Kotlin JNI generator version" }
+    tts
+}
+val installBindgen = cargoTool("uniffi-bindgen-kotlin-jni", bindgenVersion)
+val installNdk = cargoTool("cargo-ndk", providers.provider { "4.1.2" })
 
 fun Project.bindingSources(engine: String) = files(
     fileTree(rootProject.layout.projectDirectory.dir("chibi-$engine-binding")) {
@@ -210,7 +221,7 @@ configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) 
             repositories {
                 maven {
                     name = "staging"
-                    url = URI(layout.buildDirectory.dir("maven").get().asFile.toURI().toString())
+                    url = layout.buildDirectory.dir("maven").get().asFile.toURI()
                 }
             }
         }

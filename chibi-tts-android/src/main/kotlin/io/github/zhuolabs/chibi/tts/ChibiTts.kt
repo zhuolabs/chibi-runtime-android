@@ -1,6 +1,5 @@
 package io.github.zhuolabs.chibi.tts
 
-import android.content.Context
 import io.github.zhuolabs.chibi.tts.internal.Speaker
 import io.github.zhuolabs.chibi.tts.internal.SynthesisException
 
@@ -32,8 +31,5 @@ class ChibiTts private constructor(private val speaker: Speaker) {
                 throw IllegalStateException(error.reason, error)
             }
         }
-
-        @Deprecated("Use load()", ReplaceWith("load()"))
-        fun load(@Suppress("UNUSED_PARAMETER") context: Context): ChibiTts = load()
     }
 }

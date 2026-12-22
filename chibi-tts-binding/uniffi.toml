@@ -1,4 +1,3 @@
 [bindings.kotlin]
 package_name = "io.github.zhuolabs.chibi.tts.internal"
-cdylib_name = "chibi_tts_binding"
 java_8_compatible = true
