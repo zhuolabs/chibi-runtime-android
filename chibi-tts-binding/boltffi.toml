@@ -1,0 +1,19 @@
+[package]
+name = "chibi-tts-binding"
+
+[cargo]
+global_args = ["--locked"]
+
+[targets.android]
+min_sdk = 24
+architectures = ["arm64", "x86_64"]
+
+[targets.android.kotlin]
+package = "io.github.zhuolabs.chibi.tts.ffi"
+desktop_loader = "none"
+
+[targets.android.link]
+export_c_symbols = false
+
+[targets.android.debug_symbols]
+enabled = false

@@ -48,7 +48,7 @@ fun RecognitionScreen() {
     val scope = rememberCoroutineScope()
     val stop = remember { AtomicBoolean() }
     var job by remember { mutableStateOf<Job?>(null) }
-    var engine by remember { mutableStateOf<ChibiAsr?>(null) }
+    val engine = rememberEngine<ChibiAsr>(scope)
     var status by remember { mutableStateOf<String?>(null) }
     var recording by remember { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf<String?>(null) }
@@ -72,9 +72,9 @@ fun RecognitionScreen() {
                     error = "音声を録音できませんでした。"
                     return@launch
                 }
-                val recognizer = engine ?: run {
+                val recognizer = engine.get() ?: run {
                     status = "モデルを読み込み中"
-                    withContext(Dispatchers.IO) { ChibiAsr.load() }.also { engine = it }
+                    withContext(Dispatchers.IO) { ChibiAsr.load().also(engine::set) }
                 }
                 status = "認識中"
                 val (result, millis) = withContext(Dispatchers.Default) {

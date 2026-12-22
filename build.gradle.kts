@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -16,38 +17,31 @@ plugins {
   alias(libs.plugins.compose.compiler) apply false
 }
 
-abstract class GenerateWithExec : Exec() {
+abstract class PackBoltFfi : Exec() {
     @get:OutputDirectory
-    abstract val outputDirectory: DirectoryProperty
+    abstract val kotlinOutput: DirectoryProperty
 
-    @get:Input
-    @get:Optional
-    abstract val jniLibrary: Property<String>
-
-    @get:Input
-    @get:Optional
-    abstract val sharedPackage: Property<String>
+    @get:OutputDirectory
+    abstract val jniOutput: DirectoryProperty
 
     @TaskAction
     override fun exec() {
-        val output = outputDirectory.get().asFile
-        output.deleteRecursively()
+        val overlay = temporaryDir.resolve("boltffi.gradle.toml")
+        val kotlinPath = JsonOutput.toJson(kotlinOutput.get().asFile.invariantSeparatorsPath)
+        val jniPath = JsonOutput.toJson(jniOutput.get().asFile.invariantSeparatorsPath)
+        val headerPath = JsonOutput.toJson(temporaryDir.resolve("include").invariantSeparatorsPath)
+        overlay.writeText(
+            """
+            [targets.android.kotlin]
+            output = $kotlinPath
+            [targets.android.pack]
+            output = $jniPath
+            [targets.android.header]
+            output = $headerPath
+            """.trimIndent()
+        )
+        args("--overlay", overlay.absolutePath)
         super.exec()
-        // uniffi.toml sets the component package. UniFFI 0.33 always emits the shared
-        // support classes in uniffi, so scope those to the engine to avoid duplicate classes.
-        // The Rust generator applies the matching JNI names in gradle/uniffi-build.rs.
-        sharedPackage.orNull?.let { packageName ->
-            output.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { source ->
-                source.writeText(source.readText()
-                    .replace("package uniffi\n", "package $packageName\n")
-                    .replace(Regex("""(?<![\w.])uniffi\."""), "$packageName."))
-            }
-        }
-        // cargo-ndk also copies shared-library outputs from upstream Wasm crates.
-        jniLibrary.orNull?.let { name ->
-            output.walkTopDown().filter { it.isFile && it.extension == "so" && it.name != name }
-                .forEach { check(it.delete()) { "Could not remove $it" } }
-        }
     }
 }
 
@@ -90,45 +84,24 @@ abstract class DownloadModelResources : DefaultTask() {
 val cargoTools = layout.buildDirectory.dir("cargo-tools")
 val windows = System.getProperty("os.name").startsWith("Windows")
 
-fun cargoTool(crate: String, version: Provider<String>) = tasks.register<Exec>("install-$crate") {
-    inputs.property("version", version)
-    outputs.file(cargoTools.map { it.file("bin/$crate" + if (windows) ".exe" else "") })
-    commandLine("cargo", "install", crate, "--version", version.get(), "--locked", "--root", cargoTools.get().asFile)
-}
-
-fun bindgenVersion(engine: String) =
+fun boltFfiVersion(engine: String) =
     providers.fileContents(layout.projectDirectory.file("chibi-$engine-binding/Cargo.toml")).asText.map { manifest ->
-        checkNotNull(Regex("""(?m)^uniffi-bindgen-kotlin-jni\s*=\s*"(=[^"]+)"[ \t]*(?:#.*)?$""").find(manifest)) {
-            "Pin uniffi-bindgen-kotlin-jni in chibi-$engine-binding/Cargo.toml"
+        checkNotNull(Regex("""(?m)^boltffi\s*=\s*"(=[^"]+)"[ \t]*(?:#.*)?$""").find(manifest)) {
+            "Pin boltffi in chibi-$engine-binding/Cargo.toml"
         }.groupValues[1]
     }
 
-val bindgenVersion = bindgenVersion("tts").zip(bindgenVersion("asr")) { tts, asr ->
-    check(tts == asr) { "TTS and ASR must use the same UniFFI Kotlin JNI generator version" }
+val boltFfiVersion = boltFfiVersion("tts").zip(boltFfiVersion("asr")) { tts, asr ->
+    check(tts == asr) { "TTS and ASR must use the same BoltFFI version" }
     tts
 }
-val installBindgen = cargoTool("uniffi-bindgen-kotlin-jni", bindgenVersion)
-val installNdk = cargoTool("cargo-ndk", providers.provider { "4.1.2" })
-
-fun Project.bindingSources(engine: String) = files(
-    fileTree(rootProject.layout.projectDirectory.dir("chibi-$engine-binding")) {
-        include("Cargo.toml", "Cargo.lock", "uniffi.toml", "build.rs", "src/**")
-    },
-    rootProject.file("gradle/uniffi-build.rs"),
-)
-
-fun Project.generateBindings(engine: String) =
-    tasks.register<GenerateWithExec>("generateKotlinBindings") {
-        val bindingName = "chibi-$engine-binding"
-        val output = layout.buildDirectory.dir("generated/chibi/kotlin")
-        dependsOn(installBindgen)
-        sharedPackage.set("chibi${engine}uniffi")
-        inputs.files(bindingSources(engine))
-        outputDirectory.set(output)
-        workingDir(rootProject.layout.projectDirectory.dir(bindingName))
-        commandLine(installBindgen.get().outputs.files.singleFile,
-            "bindings", "src:$bindingName", output.get().asFile)
-    }
+val boltFfiExecutable = cargoTools.map { it.file(if (windows) "bin/boltffi.exe" else "bin/boltffi") }
+val installBoltFfi by tasks.registering(Exec::class) {
+    inputs.property("version", boltFfiVersion)
+    outputs.file(boltFfiExecutable)
+    commandLine("cargo", "install", "boltffi_cli", "--version", boltFfiVersion.get(),
+        "--locked", "--root", cargoTools.get().asFile)
+}
 
 fun Project.downloadModels(engine: String, manifest: RegularFile) =
     tasks.register<DownloadModelResources>("fetchModels") {
@@ -150,29 +123,22 @@ configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) 
         val engine = project.name.split('-')[1]
         val bindingName = "chibi-$engine-binding"
         val binding = rootProject.layout.projectDirectory.dir(bindingName)
-        val generatedJni = layout.buildDirectory.dir("generated/chibi/jniLibs")
         val androidComponents = extensions.getByType<LibraryAndroidComponentsExtension>()
         val sdk = androidComponents.sdkComponents.sdkDirectory
         val ndkRelease = "28.2.13676358"
         val minAndroidApi = 24
         val abis = listOf("arm64-v8a", "x86_64")
-        val generateKotlinBindings = generateBindings(engine)
         val fetchModels = downloadModels(engine, layout.projectDirectory.file("models.json"))
 
-        val buildRust by tasks.registering(GenerateWithExec::class) {
-            dependsOn(installNdk)
-            inputs.files(bindingSources(engine))
+        val packBoltFfi by tasks.registering(PackBoltFfi::class) {
+            dependsOn(installBoltFfi)
+            inputs.files(fileTree(binding) { include("Cargo.toml", "Cargo.lock", "boltffi.toml", "src/**") })
+            inputs.file(boltFfiExecutable)
             inputs.property("ndkVersion", ndkRelease)
-            inputs.property("androidApi", minAndroidApi)
-            inputs.property("abis", abis)
-            outputDirectory.set(generatedJni)
+            kotlinOutput.set(layout.buildDirectory.dir("generated/chibi/boltffi/kotlin"))
+            jniOutput.set(layout.buildDirectory.dir("generated/chibi/boltffi/jniLibs"))
             workingDir(binding)
-            val abiArgs = abis.flatMap { listOf("-t", it) }
-            jniLibrary.set("lib${bindingName.replace('-', '_')}.so")
-            val ndkBin = installNdk.get().outputs.files.singleFile.parent
-            environment("PATH", ndkBin + File.pathSeparator + System.getenv("PATH"))
-            commandLine(listOf("cargo", "ndk") +
-                abiArgs + listOf("--platform", minAndroidApi, "-o", generatedJni.get().asFile, "build", "--release", "--locked"))
+            commandLine(boltFfiExecutable.get().asFile, "pack", "--deny-skipped", "android", "--release", "--skip-desktop")
             environment("ANDROID_NDK_HOME", sdk.get().dir("ndk/$ndkRelease").asFile.absolutePath)
         }
 
@@ -192,8 +158,8 @@ configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) 
             publishing.singleVariant("release") { withSourcesJar() }
         }
         androidComponents.onVariants { variant ->
-            variant.sources.kotlin?.addGeneratedSourceDirectory(generateKotlinBindings, GenerateWithExec::outputDirectory)
-            variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRust, GenerateWithExec::outputDirectory)
+            variant.sources.kotlin?.addGeneratedSourceDirectory(packBoltFfi, PackBoltFfi::kotlinOutput)
+            variant.sources.jniLibs?.addGeneratedSourceDirectory(packBoltFfi, PackBoltFfi::jniOutput)
             variant.sources.resources?.addGeneratedSourceDirectory(fetchModels, DownloadModelResources::outputDirectory)
         }
 

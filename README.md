@@ -50,7 +50,7 @@ println(result.text)
 println(result.kana)
 ```
 
-`load()` は同梱モデルを Java リソースから読み込みます。モデルの初期化と推論はワーカースレッドで実行し、初期化したインスタンスを再利用してください。
+`load()` は同梱モデルを Java リソースから読み込みます。モデルの初期化と推論はワーカースレッドで実行し、初期化したインスタンスは再利用でき、使用後は `close()` で解放します。
 
 ## モジュールとサンプル
 
@@ -73,7 +73,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 ./gradlew :app:assembleDebug
 ```
 
-Gradle が Cargo から UniFFI の Kotlin JNI ジェネレーターと cargo-ndk を導入し、対応 ABI の JNI ライブラリをビルドします。各ライブラリの `models.json` に固定した Hugging Face リビジョンからモデルを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
+Gradle が Cargo から BoltFFI CLI を導入します。各 Rust クレートの `boltffi.toml` に従って Kotlin API と JNI ライブラリを生成・ビルドします。各ライブラリの `models.json` に固定した Hugging Face リビジョンからモデルを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
 
 両 AAR をローカル Maven リポジトリに公開する場合は、次のコマンドを使います。
 
@@ -94,4 +94,4 @@ main への push と pull request でデバッグ署名済みのサンプル APK
 - [chibi-tts](https://huggingface.co/simulacra-inc/chibi-tts)
 - [chibi-yomi](https://huggingface.co/simulacra-inc/chibi-yomi)
 - [chibi-asr](https://huggingface.co/simulacra-inc/chibi-asr)
-- [UniFFI の Gradle 統合](https://mozilla.github.io/uniffi-rs/next/kotlin/gradle.html)
+- [BoltFFI](https://github.com/boltffi/boltffi)

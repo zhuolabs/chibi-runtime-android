@@ -1,17 +1,13 @@
 mod frontend;
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use chibi_core::gguf;
 use chibi_tts::model::{Model as VoiceModel, Options};
 use chibi_yomi::{layer1::layer1, model::Model as ReadingModel, words::Words};
 use unicode_normalization::UnicodeNormalization;
 
-uniffi::setup_scaffolding!();
-include!(concat!(
-    env!("OUT_DIR"),
-    "/uniffi_bindgen_kotlin_jni.uniffi.rs"
-));
+boltffi::scaffolding!();
 
 self_cell::self_cell! {
     struct Voice {
@@ -28,7 +24,8 @@ self_cell::self_cell! {
     }
 }
 
-#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[boltffi::error]
+#[derive(Debug, thiserror::Error)]
 pub enum SynthesisError {
     #[error("{reason}")]
     Failed { reason: String },
@@ -40,13 +37,13 @@ impl From<String> for SynthesisError {
     }
 }
 
-#[derive(uniffi::Record)]
+#[boltffi::data]
 pub struct Audio {
     pub pcm16: Vec<u8>,
     pub sample_rate: u32,
 }
 
-#[derive(uniffi::Object)]
+#[boltffi::export]
 pub struct Speaker {
     voice: Voice,
     reader: Reader,
@@ -54,14 +51,13 @@ pub struct Speaker {
     ids: HashMap<String, usize>,
 }
 
-#[uniffi::export]
+#[boltffi::export]
 impl Speaker {
-    #[uniffi::constructor]
     pub fn new(
         voice: Vec<u8>,
         reader: Vec<u8>,
         dictionary: String,
-    ) -> Result<Arc<Self>, SynthesisError> {
+    ) -> Result<Self, SynthesisError> {
         let voice = Voice::try_new(voice, |bytes| VoiceModel::new(&gguf::read(bytes)?))?;
         let reader = Reader::try_new(reader, |bytes| ReadingModel::new(&gguf::read(bytes)?))?;
         let mut words = Words::default();
@@ -75,12 +71,12 @@ impl Speaker {
             .enumerate()
             .map(|(id, symbol)| (symbol, id))
             .collect();
-        Ok(Arc::new(Self {
+        Ok(Self {
             voice,
             reader,
             words,
             ids,
-        }))
+        })
     }
 
     pub fn synthesize(&self, text: String) -> Result<Audio, SynthesisError> {

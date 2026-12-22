@@ -1,13 +1,9 @@
-use std::{sync::Arc, time::Instant};
+use std::time::Instant;
 
 use chibi_asr::model::Model;
 use chibi_core::gguf;
 
-uniffi::setup_scaffolding!();
-include!(concat!(
-    env!("OUT_DIR"),
-    "/uniffi_bindgen_kotlin_jni.uniffi.rs"
-));
+boltffi::scaffolding!();
 
 self_cell::self_cell! {
     struct RecognizerModel {
@@ -17,30 +13,30 @@ self_cell::self_cell! {
     }
 }
 
-#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[boltffi::error]
+#[derive(Debug, thiserror::Error)]
 pub enum RecognitionError {
     #[error("{reason}")]
     Failed { reason: String },
 }
 
-#[derive(uniffi::Record)]
+#[boltffi::data]
 pub struct Recognition {
     pub text: String,
     pub kana: String,
 }
 
-#[derive(uniffi::Object)]
+#[boltffi::export]
 pub struct Recognizer {
     model: RecognizerModel,
 }
 
-#[uniffi::export]
+#[boltffi::export]
 impl Recognizer {
-    #[uniffi::constructor]
-    pub fn new(weights: Vec<u8>) -> Result<Arc<Self>, RecognitionError> {
+    pub fn new(weights: Vec<u8>) -> Result<Self, RecognitionError> {
         let model = RecognizerModel::try_new(weights, |bytes| Model::new(&gguf::read(bytes)?))
             .map_err(|reason| RecognitionError::Failed { reason })?;
-        Ok(Arc::new(Self { model }))
+        Ok(Self { model })
     }
 
     pub fn recognize(&self, audio: Vec<u8>) -> Result<Recognition, RecognitionError> {

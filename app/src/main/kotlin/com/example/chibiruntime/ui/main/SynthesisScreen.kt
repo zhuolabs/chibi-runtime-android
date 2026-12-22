@@ -53,7 +53,7 @@ private val presets = linkedMapOf(
 fun SynthesisScreen() {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var engine by remember { mutableStateOf<ChibiTts?>(null) }
+    val engine = rememberEngine<ChibiTts>(scope)
     var text by rememberSaveable { mutableStateOf(presets.values.first()) }
     var milliseconds by rememberSaveable { mutableStateOf<Long?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -88,10 +88,9 @@ fun SynthesisScreen() {
                         playback = scope.launch {
                             var wav: File? = null
                             try {
-                                val speaker = engine ?: run {
+                                val speaker = engine.get() ?: run {
                                     status = "モデルを読み込み中"
-                                    withContext(Dispatchers.IO) { ChibiTts.load() }
-                                        .also { engine = it }
+                                    withContext(Dispatchers.IO) { ChibiTts.load().also(engine::set) }
                                 }
                                 status = "音声を合成中"
                                 val (audio, elapsedMs) = withContext(Dispatchers.Default) {

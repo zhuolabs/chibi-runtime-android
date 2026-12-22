@@ -1,19 +1,23 @@
 package io.github.zhuolabs.chibi.asr
 
-import io.github.zhuolabs.chibi.asr.internal.RecognitionException
-import io.github.zhuolabs.chibi.asr.internal.Recognizer
+import io.github.zhuolabs.chibi.asr.ffi.RecognitionError
+import io.github.zhuolabs.chibi.asr.ffi.Recognizer
 
 /** Offline Japanese speech recognition. Load and recognize on a worker thread. */
-class ChibiAsr private constructor(private val recognizer: Recognizer) {
+class ChibiAsr private constructor(private val recognizer: Recognizer) : AutoCloseable {
     data class Result(val text: String, val kana: String)
 
     /** Recognizes up to 30 seconds of mono, 16 kHz, signed little-endian PCM16. */
+    @Synchronized
     fun recognize(pcm16: ByteArray): Result = try {
         val result = recognizer.recognize(pcm16)
         Result(result.text, result.kana)
-    } catch (error: RecognitionException.Failed) {
+    } catch (error: RecognitionError.Failed) {
         throw IllegalArgumentException(error.reason, error)
     }
+
+    @Synchronized
+    override fun close() = recognizer.close()
 
     companion object {
         const val SAMPLE_RATE = 16_000
@@ -27,7 +31,7 @@ class ChibiAsr private constructor(private val recognizer: Recognizer) {
             }.use { it.readBytes() }
             return try {
                 ChibiAsr(Recognizer(weights))
-            } catch (error: RecognitionException.Failed) {
+            } catch (error: RecognitionError.Failed) {
                 throw IllegalStateException(error.reason, error)
             }
         }
