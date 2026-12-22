@@ -94,12 +94,12 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "chibi-core"
 version = "0.1.0"
-source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=2f92f5b1e471a8f871525d7263858e7fcabace5b#2f92f5b1e471a8f871525d7263858e7fcabace5b"
+source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=bb96ae281328cd475a12f19dbeff5b04fd86e46e#bb96ae281328cd475a12f19dbeff5b04fd86e46e"
 
 [[package]]
 name = "chibi-tts"
 version = "0.1.0"
-source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=2f92f5b1e471a8f871525d7263858e7fcabace5b#2f92f5b1e471a8f871525d7263858e7fcabace5b"
+source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=bb96ae281328cd475a12f19dbeff5b04fd86e46e#bb96ae281328cd475a12f19dbeff5b04fd86e46e"
 dependencies = [
  "chibi-core",
  "wasm-bindgen",
@@ -121,7 +121,7 @@ dependencies = [
 [[package]]
 name = "chibi-yomi"
 version = "0.1.0"
-source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=2f92f5b1e471a8f871525d7263858e7fcabace5b#2f92f5b1e471a8f871525d7263858e7fcabace5b"
+source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=bb96ae281328cd475a12f19dbeff5b04fd86e46e#bb96ae281328cd475a12f19dbeff5b04fd86e46e"
 dependencies = [
  "chibi-core",
  "serde_json",
