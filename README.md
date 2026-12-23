@@ -34,9 +34,12 @@ import io.github.zhuolabs.chibi.tts.ChibiTts
 
 val tts = ChibiTts.load()
 val audio = tts.synthesize("今日はいい天気ですね。")
+val alternative = tts.synthesize("今日はいい天気ですね。", voice = "mio")
 // audio.pcm16 はモノラルの符号付き 16 ビット PCM（リトルエンディアン）
 // audio.sampleRate は Hz
 ```
+
+同梱モデルには `yamato`（既定）と `mio` が入っています。利用できる声の名前は `tts.voices` から取得できます。
 
 ### 音声認識
 

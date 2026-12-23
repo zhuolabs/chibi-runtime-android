@@ -1,6 +1,8 @@
 package com.example.chibiruntime.ui.main
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -23,6 +25,11 @@ class MainScreenTest {
     @Test
     fun presetSynthesizesAndDisplaysElapsedTime() {
         compose.onNodeWithText("短い").assertIsDisplayed()
+        compose.waitUntil(timeoutMillis = 30_000) {
+            compose.onAllNodes(hasText("mio")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("yamato").assertIsSelected()
+        compose.onNodeWithText("mio").performClick().assertIsSelected()
         compose.onNodeWithText("再生").performClick()
         compose.waitUntil(timeoutMillis = 30_000) {
             runCatching {

@@ -8,10 +8,17 @@ class ChibiTts private constructor(private val speaker: Speaker) : AutoCloseable
     /** Mono audio with signed 16-bit little-endian PCM samples. */
     data class Audio(val pcm16: ByteArray, val sampleRate: Int)
 
-    /** Synthesizes up to 2,000 characters using the bundled voice. */
+    /** Voice names supplied by the bundled model, with the default first. */
+    @get:Synchronized
+    val voices: List<String> get() = speaker.voices()
+
+    /** Synthesizes up to 2,000 characters using the model's default voice. */
+    fun synthesize(text: String): Audio = synthesize(text, null)
+
+    /** Synthesizes up to 2,000 characters with a name from [voices], or the default if null. */
     @Synchronized
-    fun synthesize(text: String): Audio = try {
-        val audio = speaker.synthesize(text)
+    fun synthesize(text: String, voice: String?): Audio = try {
+        val audio = speaker.synthesize(text, voice)
         Audio(audio.pcm16, audio.sampleRate.toInt())
     } catch (error: SynthesisError.Failed) {
         throw IllegalArgumentException(error.reason, error)

@@ -79,16 +79,37 @@ impl Speaker {
         })
     }
 
-    pub fn synthesize(&self, text: String) -> Result<Audio, SynthesisError> {
+    pub fn voices(&self) -> Vec<String> {
+        self.voice.borrow_dependent().config.voices.clone()
+    }
+
+    pub fn synthesize(&self, text: String, voice: Option<String>) -> Result<Audio, SynthesisError> {
         if text.chars().take(2001).count() > 2000 {
             return Err("読み上げる文章は2000文字以内にしてください。"
                 .to_owned()
                 .into());
         }
+        let model = self.voice.borrow_dependent();
+        let voice = match voice.as_deref() {
+            Some(name) => model
+                .config
+                .voices
+                .iter()
+                .position(|voice| voice == name)
+                .ok_or_else(|| format!("利用できない声です: {name}"))?,
+            None => 0,
+        };
+        let options = Options {
+            voice,
+            speed: 1.0,
+            pitch_shift: 0.0,
+            pitch_range: 1.0,
+            seed: 0,
+        };
         let normalized: String = text.nfkc().collect();
         let mut samples = Vec::new();
         for sentence in normalized.split_inclusive(['。', '!', '?', '…', '\n']) {
-            self.append_sentence(sentence.trim(), &mut samples)?;
+            self.append_sentence(sentence.trim(), &options, &mut samples)?;
         }
         if samples.is_empty() {
             return Err("読み上げる日本語の文章を入力してください。"
@@ -111,7 +132,12 @@ impl Speaker {
 }
 
 impl Speaker {
-    fn append_sentence(&self, sentence: &str, samples: &mut Vec<f32>) -> Result<(), String> {
+    fn append_sentence(
+        &self,
+        sentence: &str,
+        options: &Options,
+        samples: &mut Vec<f32>,
+    ) -> Result<(), String> {
         if !sentence.chars().any(char::is_alphanumeric) {
             return Ok(());
         }
@@ -134,8 +160,8 @@ impl Speaker {
                         .unwrap_or_else(|| "The reading exceeds the model limit".into()));
                 };
                 let (first, second) = sentence.split_at(split);
-                self.append_sentence(first, samples)?;
-                return self.append_sentence(second, samples);
+                self.append_sentence(first, options, samples)?;
+                return self.append_sentence(second, options, samples);
             }
         };
         if layer.symbols.len() <= 3 {
@@ -163,14 +189,7 @@ impl Speaker {
                 }
             })
             .collect();
-        let options = Options {
-            voice: 0,
-            speed: 1.0,
-            pitch_shift: 0.0,
-            pitch_range: 1.0,
-            seed: 0,
-        };
-        samples.extend(model.synthesize(&ids, &pitch, &options, None, None)?.audio);
+        samples.extend(model.synthesize(&ids, &pitch, options, None, None)?.audio);
         Ok(())
     }
 }
@@ -190,13 +209,32 @@ mod tests {
             fs::read_to_string(dir.join("words.tsv")).unwrap(),
         )
         .unwrap();
-        let short = speaker.synthesize("おはようございます。".into()).unwrap();
+        let short = speaker
+            .synthesize("おはようございます。".into(), None)
+            .unwrap();
         let long = speaker.synthesize(
-            "雨が上がると、窓からやわらかな光が差し込みました。駅までの道には小さな水たまりがいくつもあり、青空が映っています。帰りには商店街のパン屋に寄って、明日の朝ごはんを買うつもりです。".into()
+            "雨が上がると、窓からやわらかな光が差し込みました。駅までの道には小さな水たまりがいくつもあり、青空が映っています。帰りには商店街のパン屋に寄って、明日の朝ごはんを買うつもりです。".into(),
+            None,
         ).unwrap();
         assert!(short.sample_rate > 0);
         assert!(short.pcm16.len() > 2 && short.pcm16.iter().any(|&byte| byte != 0));
         assert!(long.pcm16.len() > short.pcm16.len());
-        assert!(speaker.synthesize("。".into()).is_err());
+        assert!(speaker.synthesize("。".into(), None).is_err());
+
+        let voices = speaker.voices();
+        assert!(voices.len() >= 2);
+        let first = speaker
+            .synthesize("おはようございます。".into(), Some(voices[0].clone()))
+            .unwrap();
+        let second = speaker
+            .synthesize("おはようございます。".into(), Some(voices[1].clone()))
+            .unwrap();
+        assert_eq!(short.pcm16, first.pcm16);
+        assert_ne!(first.pcm16, second.pcm16);
+        assert!(
+            speaker
+                .synthesize("おはようございます。".into(), Some("unknown".into()))
+                .is_err()
+        );
     }
 }

@@ -4,6 +4,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,32 @@ fun SynthesisScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var playback by remember { mutableStateOf<Job?>(null) }
 
+    var voices by remember { mutableStateOf(emptyList<String>()) }
+    var selectedVoice by rememberSaveable { mutableStateOf<String?>(null) }
+    var loadingModel by remember { mutableStateOf(false) }
+
+    fun loadModel() {
+        if (loadingModel) return
+        loadingModel = true
+        error = null
+        scope.launch {
+            try {
+                voices = withContext(Dispatchers.IO) {
+                    ChibiTts.load().also(engine::set).voices
+                }
+                if (selectedVoice !in voices) selectedVoice = voices.firstOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "モデルを読み込めませんでした。"
+            } finally {
+                loadingModel = false
+            }
+        }
+    }
+
+    LaunchedEffect(engine) { loadModel() }
+
     Scaffold { padding ->
         Column(
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp),
@@ -71,6 +99,18 @@ fun SynthesisScreen() {
                     FilterChip(selected = text == sentence, onClick = { text = sentence }, label = { Text(label) })
                 }
             }
+            if (voices.isNotEmpty()) {
+                Text("声", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    voices.forEach { voice ->
+                        FilterChip(
+                            selected = selectedVoice == voice,
+                            onClick = { selectedVoice = voice },
+                            label = { Text(voice) },
+                        )
+                    }
+                }
+            }
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
@@ -80,22 +120,20 @@ fun SynthesisScreen() {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
-                    enabled = text.isNotBlank() && playback == null,
+                    enabled = text.isNotBlank() && playback == null && voices.isNotEmpty(),
                     onClick = {
+                        val speaker = engine.get() ?: return@Button
                         val input = text
+                        val voice = selectedVoice
                         milliseconds = null
                         error = null
                         playback = scope.launch {
                             var wav: File? = null
                             try {
-                                val speaker = engine.get() ?: run {
-                                    status = "モデルを読み込み中"
-                                    withContext(Dispatchers.IO) { ChibiTts.load().also(engine::set) }
-                                }
                                 status = "音声を合成中"
                                 val (audio, elapsedMs) = withContext(Dispatchers.Default) {
                                     val start = TimeSource.Monotonic.markNow()
-                                    val audio = speaker.synthesize(input)
+                                    val audio = speaker.synthesize(input, voice)
                                     audio to start.elapsedNow().inWholeMilliseconds
                                 }
                                 milliseconds = elapsedMs
@@ -119,6 +157,12 @@ fun SynthesisScreen() {
                 if (status == "再生中") {
                     Button(onClick = { playback?.cancel() }) { Text("停止") }
                 }
+            }
+            if (loadingModel) {
+                CircularProgressIndicator()
+                Text("モデルを読み込み中")
+            } else if (voices.isEmpty() && error != null) {
+                Button(onClick = { loadModel() }) { Text("モデル読み込みを再試行") }
             }
             status?.let {
                 if (it != "再生中") CircularProgressIndicator()
