@@ -1,6 +1,6 @@
 mod frontend;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Mutex};
 
 use chibi_core::gguf;
 use chibi_tts::model::{Model as VoiceModel, Options};
@@ -43,11 +43,18 @@ pub struct Audio {
     pub sample_rate: u32,
 }
 
+/// A word with its katakana reading and optional accent mark.
+#[boltffi::data]
+pub struct Pronunciation {
+    pub word: String,
+    pub reading: String,
+}
+
 #[boltffi::export]
 pub struct Speaker {
     voice: Voice,
     reader: Reader,
-    words: Words,
+    words: Mutex<Words>,
     ids: HashMap<String, usize>,
 }
 
@@ -73,7 +80,7 @@ impl Speaker {
         Ok(Self {
             voice,
             reader,
-            words,
+            words: Mutex::new(words),
             ids,
         })
     }
@@ -82,7 +89,38 @@ impl Speaker {
         self.voice.borrow_dependent().config.voices.clone()
     }
 
+    pub fn add_word(&self, word: String, reading: String) -> Result<(), SynthesisError> {
+        let mut words = self
+            .words
+            .lock()
+            .map_err(|_| "Pronunciation dictionary lock poisoned".to_owned())?;
+        words.add(
+            &word.nfkc().collect::<String>(),
+            &reading.nfkc().collect::<String>(),
+        )?;
+        Ok(())
+    }
+
+    pub fn add_dictionary(&self, dictionary: String) -> Result<(), SynthesisError> {
+        let entries = Words::parse(&dictionary.nfkc().collect::<String>())?;
+        let mut words = self
+            .words
+            .lock()
+            .map_err(|_| "Pronunciation dictionary lock poisoned".to_owned())?;
+        words.extend(entries);
+        Ok(())
+    }
+
     pub fn synthesize(&self, text: String, voice: Option<String>) -> Result<Audio, SynthesisError> {
+        self.synthesize_with_words(text, voice, Vec::new())
+    }
+
+    pub fn synthesize_with_words(
+        &self,
+        text: String,
+        voice: Option<String>,
+        pronunciations: Vec<Pronunciation>,
+    ) -> Result<Audio, SynthesisError> {
         if text.chars().take(2001).count() > 2000 {
             return Err("読み上げる文章は2000文字以内にしてください。"
                 .to_owned()
@@ -105,10 +143,21 @@ impl Speaker {
             pitch_range: 1.0,
             seed: 0,
         };
+        let mut given = Words::default();
+        for entry in pronunciations {
+            given.add(
+                &entry.word.nfkc().collect::<String>(),
+                &entry.reading.nfkc().collect::<String>(),
+            )?;
+        }
+        let words = self
+            .words
+            .lock()
+            .map_err(|_| "Pronunciation dictionary lock poisoned".to_owned())?;
         let normalized: String = text.nfkc().collect();
         let mut samples = Vec::new();
         for sentence in normalized.split_inclusive(['。', '!', '?', '…', '\n']) {
-            self.append_sentence(sentence.trim(), &options, &mut samples)?;
+            self.append_sentence(sentence.trim(), &options, &words, &given, &mut samples)?;
         }
         if samples.is_empty() {
             return Err("読み上げる日本語の文章を入力してください。"
@@ -135,13 +184,15 @@ impl Speaker {
         &self,
         sentence: &str,
         options: &Options,
+        words: &Words,
+        given: &Words,
         samples: &mut Vec<f32>,
     ) -> Result<(), String> {
         if !sentence.chars().any(char::is_alphanumeric) {
             return Ok(());
         }
 
-        let (text, spans) = self.words.find(sentence, &Words::default());
+        let (text, spans) = words.find(sentence, given);
         let model = self.voice.borrow_dependent();
         let read = self
             .reader
@@ -159,8 +210,8 @@ impl Speaker {
                         .unwrap_or_else(|| "The reading exceeds the model limit".into()));
                 };
                 let (first, second) = sentence.split_at(split);
-                self.append_sentence(first, options, samples)?;
-                return self.append_sentence(second, options, samples);
+                self.append_sentence(first, options, words, given, samples)?;
+                return self.append_sentence(second, options, words, given, samples);
             }
         };
         if layer.symbols.len() <= 3 {
@@ -219,6 +270,62 @@ mod tests {
         assert!(short.pcm16.len() > 2 && short.pcm16.iter().any(|&byte| byte != 0));
         assert!(long.pcm16.len() > short.pcm16.len());
         assert!(speaker.synthesize("。".into(), None).is_err());
+
+        // A persistent reading changes the audio; utterance-only overrides do not mutate it.
+        let text = "深津です。";
+        speaker.add_word("深津".into(), "フカ'ツ".into()).unwrap();
+        let persistent = speaker.synthesize(text.into(), None).unwrap();
+        let different_reading = speaker
+            .synthesize_with_words(
+                text.into(),
+                None,
+                vec![Pronunciation {
+                    word: "深津".into(),
+                    reading: "ミ'ズノ".into(),
+                }],
+            )
+            .unwrap();
+        let different_accent = speaker
+            .synthesize_with_words(
+                text.into(),
+                None,
+                vec![Pronunciation {
+                    word: "深津".into(),
+                    reading: "'フカツ".into(),
+                }],
+            )
+            .unwrap();
+        assert_ne!(persistent.pcm16, different_reading.pcm16);
+        assert_ne!(persistent.pcm16, different_accent.pcm16);
+        assert_eq!(
+            persistent.pcm16,
+            speaker.synthesize(text.into(), None).unwrap().pcm16
+        );
+        speaker
+            .add_dictionary("chibi-yomi-words 3\n深津\tミ'ズノ\n".into())
+            .unwrap();
+        assert_eq!(
+            different_reading.pcm16,
+            speaker.synthesize(text.into(), None).unwrap().pcm16
+        );
+        assert!(speaker.add_word("深津".into(), "invalid".into()).is_err());
+        assert!(speaker.add_dictionary("invalid".into()).is_err());
+        assert_eq!(
+            different_reading.pcm16,
+            speaker.synthesize(text.into(), None).unwrap().pcm16
+        );
+        assert!(
+            speaker
+                .synthesize_with_words(
+                    text.into(),
+                    None,
+                    vec![Pronunciation {
+                        word: "深津".into(),
+                        reading: "invalid".into()
+                    }],
+                )
+                .is_err()
+        );
 
         let voices = speaker.voices();
         assert!(voices.len() >= 2);

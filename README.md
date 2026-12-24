@@ -41,6 +41,25 @@ val alternative = tts.synthesize("今日はいい天気ですね。", voice = "m
 
 同梱モデルには `yamato`（既定）と `mio` が入っています。利用できる声の名前は `tts.voices` から取得できます。
 
+### 読み・アクセントの指定
+
+`ChibiTts` のインスタンスに単語を登録するか、合成ごとに読みを指定できます。
+
+```kotlin
+// ワーカースレッドで実行
+ChibiTts.load().use { tts ->
+    tts.addWord("深津", "フカ'ツ") // インスタンスに登録
+    tts.addDictionary("chibi-yomi-words 3\n東雲\tシノ'ノメ\n")
+    val audio = tts.synthesize("深津さんは東雲にいます。")
+    val alternative = tts.synthesize(
+        "市場に行きます。",
+        words = listOf(ChibiTts.Pronunciation("市場", "イチバ")),
+    )
+}
+```
+
+読みはカタカナで、長音には `ー` を使います。`'` は直前のモーラの後で音が下がる位置を表します。`フカ'ツ` はカの後で下降、`'サクラ` は平板型です。指定しない場合はモデルがアクセントを推定します。辞書の1行目は `chibi-yomi-words 3`、以降は単語・タブ・読みです。合成時の `words` はインスタンスの辞書に優先され、その合成にだけ適用されます。登録内容はインスタンス内だけに保持され、`close()` 後は引き継がれません。
+
 ### 音声認識
 
 ```kotlin
