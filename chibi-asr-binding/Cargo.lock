@@ -94,7 +94,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "chibi-asr"
 version = "0.1.0"
-source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=bb96ae281328cd475a12f19dbeff5b04fd86e46e#bb96ae281328cd475a12f19dbeff5b04fd86e46e"
+source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=238638e7cd3e41da7103c5b9353b23d0d6eef1b4#238638e7cd3e41da7103c5b9353b23d0d6eef1b4"
 dependencies = [
  "chibi-core",
  "serde_json",
@@ -115,7 +115,7 @@ dependencies = [
 [[package]]
 name = "chibi-core"
 version = "0.1.0"
-source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=bb96ae281328cd475a12f19dbeff5b04fd86e46e#bb96ae281328cd475a12f19dbeff5b04fd86e46e"
+source = "git+https://github.com/simulacra-inc/chibi-runtime.git?rev=238638e7cd3e41da7103c5b9353b23d0d6eef1b4#238638e7cd3e41da7103c5b9353b23d0d6eef1b4"
 
 [[package]]
 name = "displaydoc"

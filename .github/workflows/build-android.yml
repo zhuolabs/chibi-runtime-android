@@ -59,8 +59,7 @@ jobs:
           for module in chibi-tts-android chibi-asr-android; do
             (cd "$module/build/maven" && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
           done
-      - name: Verify synthesis and recognition with updated models
-        if: inputs.update-version
+      - name: Verify synthesis and recognition with bundled models
         run: |
           for engine in tts asr; do
             CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-android/build/generated/chibi/resources/chibi/$engine" \
