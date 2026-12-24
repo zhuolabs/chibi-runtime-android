@@ -8,7 +8,6 @@ import org.gradle.process.ExecOperations
 
 import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.variant.LibraryAndroidComponentsExtension
-import org.gradle.api.publish.PublishingExtension
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 plugins {
@@ -18,6 +17,15 @@ plugins {
 }
 
 abstract class PackBoltFfi : Exec() {
+    @get:Input
+    abstract val minSdk: Property<Int>
+
+    @get:Input
+    abstract val architectures: ListProperty<String>
+
+    @get:Input
+    abstract val kotlinPackage: Property<String>
+
     @get:OutputDirectory
     abstract val kotlinOutput: DirectoryProperty
 
@@ -32,7 +40,11 @@ abstract class PackBoltFfi : Exec() {
         val headerPath = JsonOutput.toJson(temporaryDir.resolve("include").invariantSeparatorsPath)
         overlay.writeText(
             """
+            [targets.android]
+            min_sdk = ${minSdk.get()}
+            architectures = ${JsonOutput.toJson(architectures.get())}
             [targets.android.kotlin]
+            package = ${JsonOutput.toJson(kotlinPackage.get())}
             output = $kotlinPath
             [targets.android.pack]
             output = $jniPath
@@ -119,15 +131,16 @@ fun Project.downloadModels(engine: String, manifest: RegularFile) =
     }
 
 configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) {
-    pluginManager.withPlugin("maven-publish") {
-        val engine = project.name.split('-')[1]
+    pluginManager.withPlugin("com.android.library") {
+        val engine = project.name.removePrefix("chibi-").removeSuffix("-android")
+        val androidNamespace = "io.github.zhuolabs.chibi.$engine"
         val bindingName = "chibi-$engine-binding"
         val binding = rootProject.layout.projectDirectory.dir(bindingName)
         val androidComponents = extensions.getByType<LibraryAndroidComponentsExtension>()
         val sdk = androidComponents.sdkComponents.sdkDirectory
         val ndkRelease = "28.2.13676358"
         val minAndroidApi = 24
-        val abis = listOf("arm64-v8a", "x86_64")
+        val architecturesByAbi = mapOf("arm64-v8a" to "arm64", "x86_64" to "x86_64")
         val fetchModels = downloadModels(engine, layout.projectDirectory.file("models.json"))
 
         val packBoltFfi by tasks.registering(PackBoltFfi::class) {
@@ -135,6 +148,9 @@ configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) 
             inputs.files(fileTree(binding) { include("Cargo.toml", "Cargo.lock", "boltffi.toml", "src/**") })
             inputs.file(boltFfiExecutable)
             inputs.property("ndkVersion", ndkRelease)
+            minSdk.set(minAndroidApi)
+            architectures.set(architecturesByAbi.values.toList())
+            kotlinPackage.set("$androidNamespace.ffi")
             kotlinOutput.set(layout.buildDirectory.dir("generated/chibi/boltffi/kotlin"))
             jniOutput.set(layout.buildDirectory.dir("generated/chibi/boltffi/jniLibs"))
             workingDir(binding)
@@ -143,53 +159,23 @@ configure(listOf(project(":chibi-tts-android"), project(":chibi-asr-android"))) 
         }
 
         extensions.configure<LibraryExtension> {
-            namespace = "io.github.zhuolabs.chibi.$engine"
+            namespace = androidNamespace
             compileSdk = 36
             ndkVersion = ndkRelease
             defaultConfig {
                 minSdk = minAndroidApi
-                ndk.abiFilters += abis
+                ndk.abiFilters += architecturesByAbi.keys
                 consumerProguardFiles("consumer-rules.pro")
             }
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17
             }
-            publishing.singleVariant("release") { withSourcesJar() }
         }
         androidComponents.onVariants { variant ->
             variant.sources.kotlin?.addGeneratedSourceDirectory(packBoltFfi, PackBoltFfi::kotlinOutput)
             variant.sources.jniLibs?.addGeneratedSourceDirectory(packBoltFfi, PackBoltFfi::jniOutput)
             variant.sources.resources?.addGeneratedSourceDirectory(fetchModels, DownloadModelResources::outputDirectory)
-        }
-
-        extensions.configure<PublishingExtension> {
-            publications {
-                register<MavenPublication>("release") {
-                    groupId = "io.github.zhuolabs"
-                    artifactId = project.name
-                    version = providers.gradleProperty("chibiVersion").getOrElse("0.1.0-SNAPSHOT")
-                    afterEvaluate { from(components["release"]) }
-                    pom {
-                        name = "Chibi ${engine.uppercase()} for Android"
-                        description = "Offline Japanese speech ${if (engine == "tts") "synthesis" else "recognition"} for Android"
-                        url = "https://github.com/zhuolabs/chibi-runtime-android"
-                        licenses {
-                            license {
-                                name = "Apache License, Version 2.0"
-                                url = "https://www.apache.org/licenses/LICENSE-2.0"
-                            }
-                        }
-                        scm { url = "https://github.com/zhuolabs/chibi-runtime-android" }
-                    }
-                }
-            }
-            repositories {
-                maven {
-                    name = "staging"
-                    url = layout.buildDirectory.dir("maven").get().asFile.toURI()
-                }
-            }
         }
     }
 }

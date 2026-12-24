@@ -76,7 +76,9 @@ rustup target add aarch64-linux-android x86_64-linux-android
 ./gradlew :app:assembleDebug
 ```
 
-Gradle が Cargo から BoltFFI CLI を導入します。各 Rust クレートの `boltffi.toml` に従って Kotlin API と JNI ライブラリを生成・ビルドします。各ライブラリの `models.json` に固定した Hugging Face リビジョンからモデルを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
+Gradle が Cargo から BoltFFI CLI を導入します。`build.gradle.kts` の最小 API レベルと ABI、および Android の名前空間から導出した Kotlin バインディングのパッケージ名を BoltFFI に渡します。各 Rust クレートの `boltffi.toml` にある設定と合わせて Kotlin API と JNI ライブラリを生成します。各ライブラリの `models.json` に固定した Hugging Face リビジョンからモデルを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
+
+Maven の公開設定は `gradle/chibi-publishing.gradle` にあり、TTS と ASR の Android ライブラリから適用しています。
 
 両 AAR をローカル Maven リポジトリに公開する場合は、次のコマンドを使います。
 

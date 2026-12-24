@@ -1,7 +1,8 @@
 plugins {
     alias(libs.plugins.android.library)
-    `maven-publish`
 }
+
+apply(from = rootProject.file("gradle/chibi-publishing.gradle"))
 
 kotlin {
     jvmToolchain(17)
