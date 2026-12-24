@@ -8,9 +8,9 @@ publish = false
 crate-type = ["staticlib"]
 
 [dependencies]
-chibi-core = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "bb96ae281328cd475a12f19dbeff5b04fd86e46e" }
-chibi-tts = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "bb96ae281328cd475a12f19dbeff5b04fd86e46e" }
-chibi-yomi = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "bb96ae281328cd475a12f19dbeff5b04fd86e46e" }
+chibi-core = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "238638e7cd3e41da7103c5b9353b23d0d6eef1b4" }
+chibi-tts = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "238638e7cd3e41da7103c5b9353b23d0d6eef1b4" }
+chibi-yomi = { git = "https://github.com/simulacra-inc/chibi-runtime.git", rev = "238638e7cd3e41da7103c5b9353b23d0d6eef1b4" }
 self_cell = "1"
 thiserror = "2"
 unicode-normalization = "0.1"

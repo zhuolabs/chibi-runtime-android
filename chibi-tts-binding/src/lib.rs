@@ -60,8 +60,7 @@ impl Speaker {
     ) -> Result<Self, SynthesisError> {
         let voice = Voice::try_new(voice, |bytes| VoiceModel::new(&gguf::read(bytes)?))?;
         let reader = Reader::try_new(reader, |bytes| ReadingModel::new(&gguf::read(bytes)?))?;
-        let mut words = Words::default();
-        words.load(&dictionary)?;
+        let words = Words::parse(&dictionary.nfkc().collect::<String>())?;
         let ids = voice
             .borrow_dependent()
             .config
@@ -142,12 +141,12 @@ impl Speaker {
             return Ok(());
         }
 
-        let text = self.words.substitute(sentence);
+        let (text, spans) = self.words.find(sentence, &Words::default());
         let model = self.voice.borrow_dependent();
         let read = self
             .reader
             .borrow_dependent()
-            .read(&text)
+            .read(&text, &spans)
             .and_then(|out| layer1(&text, &out.tokens, &out.long));
         let layer = match read {
             Ok(layer) if layer.symbols.len() <= model.config.max_tokens.saturating_sub(12) => layer,
