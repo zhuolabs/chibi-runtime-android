@@ -1,9 +1,46 @@
 plugins {
     alias(libs.plugins.android.library)
+    id("boltffi-android")
+    id("android-maven-publish")
+    id("chibi-model-resources")
 }
 
-apply(from = rootProject.file("gradle/chibi-publishing.gradle"))
+group = rootProject.group
+version = rootProject.version
+
+android {
+    namespace = "io.github.zhuolabs.chibi.tts"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        minSdk = 24
+        ndk.abiFilters += listOf("arm64-v8a", "x86_64")
+        consumerProguardFiles("consumer-rules.pro")
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
 
 kotlin {
     jvmToolchain(17)
+}
+
+boltFfiAndroid {
+    crateDirectory.set(layout.projectDirectory.dir("../chibi-tts-binding"))
+}
+
+chibiModels {
+    resourcePath.set("chibi/tts")
+}
+
+androidMaven {
+    name.set("Chibi TTS for Android")
+    description.set("Offline Japanese speech synthesis for Android")
+    repositoryUrl.set("https://github.com/zhuolabs/chibi-runtime-android")
+    licenseName.set("Apache License, Version 2.0")
+    licenseUrl.set("https://www.apache.org/licenses/LICENSE-2.0")
 }

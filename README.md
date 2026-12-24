@@ -76,9 +76,11 @@ rustup target add aarch64-linux-android x86_64-linux-android
 ./gradlew :app:assembleDebug
 ```
 
-Gradle が Cargo から BoltFFI CLI を導入します。`build.gradle.kts` の最小 API レベルと ABI、および Android の名前空間から導出した Kotlin バインディングのパッケージ名を BoltFFI に渡します。各 Rust クレートの `boltffi.toml` にある設定と合わせて Kotlin API と JNI ライブラリを生成します。各ライブラリの `models.json` に固定した Hugging Face リビジョンからモデルを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
+TTS と ASR の Android モジュールは、`build-logic` の Gradle convention plugin を組み合わせています。
 
-Maven の公開設定は `gradle/chibi-publishing.gradle` にあり、TTS と ASR の Android ライブラリから適用しています。
+- `boltffi-android` は `boltFfiAndroid.crateDirectory` で指定したクレートの `Cargo.toml` から BoltFFI CLI のバージョンを取得し、同じバージョンの CLI をモジュール間で共有します。Android の最小 API レベル、ABI、名前空間から Kotlin と JNI ライブラリの生成設定を作ります。
+- `chibi-model-resources` は `models.json` に固定した Hugging Face リビジョンからモデルを取得し、SHA-256 を照合します。TTS は chibi-tts・chibi-yomi の int4 モデルと発音辞書、ASR は chibi-asr の int8 モデルを使用します。
+- `android-maven-publish` は、各モジュールの `androidMaven` に指定された POM 情報を使い、release AAR とソース JAR を公開します。
 
 両 AAR をローカル Maven リポジトリに公開する場合は、次のコマンドを使います。
 
