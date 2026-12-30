@@ -18,7 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       changed: ${{ steps.update.outputs.changed }}
       version: ${{ steps.update.outputs.version }}
@@ -31,19 +30,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check for an outstanding update PR
-        id: pending
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          pending=$(gh pr list --base main --state open --limit 100 --json headRefName --jq 'any(.[]; .headRefName | startswith("automation/chibi-"))')
-          echo "pending=$pending" >> "$GITHUB_OUTPUT"
-          if [[ "$pending" == true ]]; then
-            echo "An upstream update PR is awaiting review; skipping." >> "$GITHUB_STEP_SUMMARY"
-          fi
       - name: Update runtime and model pins
-        if: steps.pending.outputs.pending == 'false'
         id: update
         run: python3 .github/scripts/update-chibi.py
       - name: Export dependency patch
@@ -96,32 +83,38 @@ jobs:
           NEW: ${{ needs.prepare.outputs.revision }}
         run: |
           [[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ ]]
-          upstream="$RUNNER_TEMP/chibi-upstream"
+          upstream="$GITHUB_WORKSPACE/build/chibi-upstream"
+          mkdir -p "$upstream"
+          git check-ignore -q "$upstream/"
           git init "$upstream"
           git -C "$upstream" remote add origin https://github.com/simulacra-inc/chibi-runtime.git
           git -C "$upstream" fetch --depth 1 origin "$OLD" "$NEW"
-          git -C "$upstream" diff "$OLD" "$NEW" -- crates js README.md package.json > "$RUNNER_TEMP/chibi-upstream.diff"
+          git -C "$upstream" checkout --detach "$NEW"
+          git -C "$upstream" diff "$OLD" "$NEW" -- crates js README.md package.json > "$GITHUB_WORKSPACE/build/chibi-upstream.diff"
       - name: Adapt Android wrappers with Copilot
         timeout-minutes: 45
         env:
           GITHUB_TOKEN: ${{ github.token }}
           OLD: ${{ needs.prepare.outputs.previous }}
           NEW: ${{ needs.prepare.outputs.revision }}
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           prompt="$(cat .github/prompts/update-chibi.md)"
-          printf -v context '\nPrevious upstream: %s\nTarget upstream: %s\nUpstream diff: %s/chibi-upstream.diff\nUpstream git directory: %s/chibi-upstream\n' "$OLD" "$NEW" "$RUNNER_TEMP" "$RUNNER_TEMP"
+          printf -v context '\nPrevious upstream: %s\nTarget upstream: %s\nAndroid release version: %s\nUpstream diff: build/chibi-upstream.diff\nUpstream checkout: build/chibi-upstream\n' "$OLD" "$NEW" "$VERSION"
           copilot -p "$prompt$context" --no-ask-user --disable-builtin-mcps \
-            --allow-tool='write' --allow-tool='shell' \
+            --allow-tool='read,write,shell' \
             --deny-tool='shell(git push),shell(gh),shell(curl),shell(wget)'
       - name: Export candidate patch
         env:
+          VERSION: ${{ needs.prepare.outputs.version }}
           REVISION: ${{ needs.prepare.outputs.revision }}
           TTS_MODELS: ${{ needs.prepare.outputs.tts-models }}
           ASR_MODELS: ${{ needs.prepare.outputs.asr-models }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git show HEAD:.github/scripts/validate-chibi-update.py > "$RUNNER_TEMP/validate-chibi-update.py"
           git add -A
-          python3 .github/scripts/validate-chibi-update.py
+          python3 "$RUNNER_TEMP/validate-chibi-update.py"
           git diff --cached --binary > "$RUNNER_TEMP/dependencies.patch"
           test -s "$RUNNER_TEMP/dependencies.patch"
       - uses: actions/upload-artifact@v4
@@ -140,12 +133,11 @@ jobs:
       tts-models: ${{ needs.prepare.outputs.tts-models }}
       asr-models: ${{ needs.prepare.outputs.asr-models }}
 
-  open-pr:
+  publish:
     needs: [prepare, adapt, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -154,35 +146,53 @@ jobs:
         with:
           name: chibi-dependency-patch
           path: ${{ runner.temp }}/chibi-update
-      - name: Open a PR for the independently verified patch
+      - uses: actions/download-artifact@v4
+        with:
+          name: chibi-runtime-android
+          path: dist
+      - name: Commit and tag the independently verified update
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
           REVISION: ${{ needs.prepare.outputs.revision }}
-          OLD: ${{ needs.prepare.outputs.previous }}
           TTS_MODELS: ${{ needs.prepare.outputs.tts-models }}
           ASR_MODELS: ${{ needs.prepare.outputs.asr-models }}
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$OLD" =~ ^[0-9a-f]{40}$ ]]
-          git fetch origin main
-          test "$(git rev-parse origin/main)" = "$GITHUB_SHA" || { echo "main changed; rerun the update."; exit 1; }
+          tag="v$VERSION"
+          git fetch origin main --tags
           git show HEAD:.github/scripts/validate-chibi-update.py > "$RUNNER_TEMP/validate-chibi-update.py"
           git apply --index "$RUNNER_TEMP/chibi-update/dependencies.patch"
           python3 "$RUNNER_TEMP/validate-chibi-update.py"
-          branch="automation/chibi-${REVISION:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Adapt Android wrappers to Chibi ${REVISION:0:12}"
-          git push origin "HEAD:refs/heads/$branch"
-          gh pr create --base main --head "$branch" \
-            --title "Update Chibi runtime to ${REVISION:0:12}" \
-            --body "Upstream changes: https://github.com/simulacra-inc/chibi-runtime/compare/$OLD...$REVISION
-
-          Copilot adapted the Rust/BoltFFI bindings and Kotlin APIs. The independent build job built the APK and Maven artifacts ran Android JVM tests, compiled instrumentation tests and ran Rust tests with bundled models. See README.md or docs/chibi-upstream-update.md for API changes and review limitations.
-
-          Suggested Android release version: $VERSION (not tagged or published).
-          Validation: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-
-          Review API compatibility, model pins, tests and native lifetime behavior before merging. No auto-merge or release is enabled."
+          # A retry after a successful push may reuse only the identical verified tree.
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            [[ "$(git rev-parse "$tag^{tree}")" == "$(git write-tree)" ]]
+            [[ "$(git rev-parse "$tag^")" == "$GITHUB_SHA" ]]
+            git merge-base --is-ancestor "$tag" origin/main
+          else
+            test "$(git rev-parse origin/main)" = "$GITHUB_SHA" || { echo "main changed; rerun the update."; exit 1; }
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Update Chibi Android to $tag (${REVISION:0:12})"
+            git tag "$tag"
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"
+          fi
+      - name: Publish GitHub Release with API changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            printf '最新の使い方: [README (%s)](%s/%s/blob/%s/README.md)\n\n' "$tag" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$tag"
+            git show "$tag:README.md" | awk '/^## 最新の更新内容[[:space:]]*$/ { section=1; next } section && /^## / { exit } section { print }'
+          } > "$notes"
+          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == true ]]; then
+              gh release upload "$tag" dist/* --clobber
+              gh release edit "$tag" --notes-file "$notes" --draft=false
+            fi
+          else
+            gh release create "$tag" dist/* --verify-tag --notes-file "$notes"
+          fi

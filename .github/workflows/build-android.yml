@@ -34,6 +34,7 @@ jobs:
       - name: Apply dependency update
         if: inputs.update-version
         env:
+          VERSION: ${{ inputs.update-version }}
           REVISION: ${{ inputs.update-revision }}
           TTS_MODELS: ${{ inputs.tts-models }}
           ASR_MODELS: ${{ inputs.asr-models }}
