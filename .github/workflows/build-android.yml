@@ -6,6 +6,15 @@ on:
       update-version:
         type: string
         default: ''
+      update-revision:
+        type: string
+        default: ''
+      tts-models:
+        type: string
+        default: ''
+      asr-models:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -15,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         if: inputs.update-version
         with:
@@ -22,12 +33,21 @@ jobs:
           path: ${{ runner.temp }}/chibi-update
       - name: Apply dependency update
         if: inputs.update-version
-        run: git apply "$RUNNER_TEMP/chibi-update/dependencies.patch"
+        env:
+          REVISION: ${{ inputs.update-revision }}
+          TTS_MODELS: ${{ inputs.tts-models }}
+          ASR_MODELS: ${{ inputs.asr-models }}
+        run: |
+          git show HEAD:.github/scripts/validate-chibi-update.py > "$RUNNER_TEMP/validate-chibi-update.py"
+          git apply --index "$RUNNER_TEMP/chibi-update/dependencies.patch"
+          python3 "$RUNNER_TEMP/validate-chibi-update.py"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ inputs.update-version != '' || github.ref != 'refs/heads/main' }}
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
@@ -40,6 +60,12 @@ jobs:
             chibi-tts-binding
             chibi-asr-binding
           cache-bin: false
+          save-if: ${{ inputs.update-version == '' && github.ref == 'refs/heads/main' }}
+      - name: Check Rust bindings (show compiler diagnostics directly)
+        run: |
+          for engine in tts asr; do
+            cargo check --locked --manifest-path "chibi-$engine-binding/Cargo.toml"
+          done
       - name: Build APK and Maven artifacts
         shell: bash
         env:
@@ -59,11 +85,15 @@ jobs:
           for module in chibi-tts-android chibi-asr-android; do
             (cd "$module/build/maven" && zip -qr "${GITHUB_WORKSPACE}/dist/chibi-runtime-maven.zip" .)
           done
+      - name: Run Android JVM tests and compile instrumentation tests
+        run: |
+          ./gradlew :app:testDebugUnitTest :chibi-tts-android:testDebugUnitTest :chibi-asr-android:testDebugUnitTest :app:assembleDebugAndroidTest
       - name: Verify synthesis and recognition with bundled models
         run: |
           for engine in tts asr; do
-            CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-android/build/generated/chibi/resources/chibi/$engine" \
-              cargo test --manifest-path "chibi-$engine-binding/Cargo.toml" --release --locked -- --ignored
+            export CHIBI_MODEL_DIR="$GITHUB_WORKSPACE/chibi-$engine-android/build/generated/chibi/resources/chibi/$engine"
+            cargo test --manifest-path "chibi-$engine-binding/Cargo.toml" --release --locked
+            cargo test --manifest-path "chibi-$engine-binding/Cargo.toml" --release --locked -- --ignored
           done
       - uses: actions/upload-artifact@v4
         with:

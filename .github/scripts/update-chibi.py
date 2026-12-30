@@ -59,7 +59,8 @@ def main():
         f"{CATALOG}/{revision}/js/catalog.mjs",
     ))
     changed = False
-    pins = rf'(git = "{re.escape(UPSTREAM)}", rev = ")[0-9a-f]{{40}}(")'
+    previous_revisions = set()
+    pins = rf'(git = "{re.escape(UPSTREAM)}", rev = ")([0-9a-f]{{40}})(")'
     for engine, expected_deps in ENGINES.items():
         model_file = Path(f"chibi-{engine}-android/models.json")
         models = json.loads(model_file.read_text())
@@ -67,7 +68,8 @@ def main():
 
         manifest_file = Path(f"chibi-{engine}-binding/Cargo.toml")
         original = manifest_file.read_text()
-        manifest, count = re.subn(pins, rf"\g<1>{revision}\g<2>", original)
+        previous_revisions.update(match.group(2) for match in re.finditer(pins, original))
+        manifest, count = re.subn(pins, rf"\g<1>{revision}\g<3>", original)
         if count != expected_deps:
             raise ValueError(f"Expected {expected_deps} dependencies in {manifest_file}, found {count}")
         if manifest != original:
@@ -84,6 +86,12 @@ def main():
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
         print(f"changed={str(changed).lower()}", file=output)
         if changed:
+            if len(previous_revisions) != 1:
+                raise ValueError("Expected one current upstream revision across bindings")
+            print(f"previous={previous_revisions.pop()}", file=output)
+            print(f"revision={revision}", file=output)
+            for engine in ENGINES:
+                print(f"{engine}-models={command('git', 'hash-object', f'chibi-{engine}-android/models.json')}", file=output)
             print(f"version={next_version(command('git', 'tag', '--list').splitlines())}", file=output)
 
 

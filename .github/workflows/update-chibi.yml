@@ -16,39 +16,136 @@ jobs:
   prepare:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       changed: ${{ steps.update.outputs.changed }}
       version: ${{ steps.update.outputs.version }}
+      revision: ${{ steps.update.outputs.revision }}
+      previous: ${{ steps.update.outputs.previous }}
+      tts-models: ${{ steps.update.outputs.tts-models }}
+      asr-models: ${{ steps.update.outputs.asr-models }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - name: Check for an outstanding update PR
+        id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pending=$(gh pr list --base main --state open --limit 100 --json headRefName --jq 'any(.[]; .headRefName | startswith("automation/chibi-"))')
+          echo "pending=$pending" >> "$GITHUB_OUTPUT"
+          if [[ "$pending" == true ]]; then
+            echo "An upstream update PR is awaiting review; skipping." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Update runtime and model pins
+        if: steps.pending.outputs.pending == 'false'
         id: update
         run: python3 .github/scripts/update-chibi.py
       - name: Export dependency patch
         if: steps.update.outputs.changed == 'true'
-        run: git diff --binary -- ':(glob)chibi-*-binding/Cargo.toml' ':(glob)chibi-*-binding/Cargo.lock' chibi-tts-android/models.json chibi-asr-android/models.json > "$RUNNER_TEMP/dependencies.patch"
+        run: git diff --binary > "$RUNNER_TEMP/pins.patch"
       - uses: actions/upload-artifact@v4
         if: steps.update.outputs.changed == 'true'
+        with:
+          name: chibi-pins-patch
+          path: ${{ runner.temp }}/pins.patch
+          if-no-files-found: error
+
+  adapt:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      copilot-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: chibi-pins-patch
+          path: ${{ runner.temp }}/chibi-update
+      - run: git apply "$RUNNER_TEMP/chibi-update/pins.patch"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+      - run: rustup update stable && rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Copilot CLI
+        run: |
+          npm install --global @github/copilot
+          copilot --version
+      - name: Collect upstream API changes
+        env:
+          OLD: ${{ needs.prepare.outputs.previous }}
+          NEW: ${{ needs.prepare.outputs.revision }}
+        run: |
+          [[ "$OLD" =~ ^[0-9a-f]{40}$ && "$NEW" =~ ^[0-9a-f]{40}$ ]]
+          upstream="$RUNNER_TEMP/chibi-upstream"
+          git init "$upstream"
+          git -C "$upstream" remote add origin https://github.com/simulacra-inc/chibi-runtime.git
+          git -C "$upstream" fetch --depth 1 origin "$OLD" "$NEW"
+          git -C "$upstream" diff "$OLD" "$NEW" -- crates js README.md package.json > "$RUNNER_TEMP/chibi-upstream.diff"
+      - name: Adapt Android wrappers with Copilot
+        timeout-minutes: 45
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OLD: ${{ needs.prepare.outputs.previous }}
+          NEW: ${{ needs.prepare.outputs.revision }}
+        run: |
+          prompt="$(cat .github/prompts/update-chibi.md)"
+          printf -v context '\nPrevious upstream: %s\nTarget upstream: %s\nUpstream diff: %s/chibi-upstream.diff\nUpstream git directory: %s/chibi-upstream\n' "$OLD" "$NEW" "$RUNNER_TEMP" "$RUNNER_TEMP"
+          copilot -p "$prompt$context" --no-ask-user --disable-builtin-mcps \
+            --allow-tool='write' --allow-tool='shell' \
+            --deny-tool='shell(git push),shell(gh),shell(curl),shell(wget)'
+      - name: Export candidate patch
+        env:
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          TTS_MODELS: ${{ needs.prepare.outputs.tts-models }}
+          ASR_MODELS: ${{ needs.prepare.outputs.asr-models }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git add -A
+          python3 .github/scripts/validate-chibi-update.py
+          git diff --cached --binary > "$RUNNER_TEMP/dependencies.patch"
+          test -s "$RUNNER_TEMP/dependencies.patch"
+      - uses: actions/upload-artifact@v4
         with:
           name: chibi-dependency-patch
           path: ${{ runner.temp }}/dependencies.patch
           if-no-files-found: error
-          overwrite: true
 
   build:
-    needs: prepare
+    needs: [prepare, adapt]
     if: needs.prepare.outputs.changed == 'true'
     uses: ./.github/workflows/build-android.yml
     with:
       update-version: ${{ needs.prepare.outputs.version }}
+      update-revision: ${{ needs.prepare.outputs.revision }}
+      tts-models: ${{ needs.prepare.outputs.tts-models }}
+      asr-models: ${{ needs.prepare.outputs.asr-models }}
 
-  publish:
-    needs: [prepare, build]
+  open-pr:
+    needs: [prepare, adapt, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,41 +154,35 @@ jobs:
         with:
           name: chibi-dependency-patch
           path: ${{ runner.temp }}/chibi-update
-      - uses: actions/download-artifact@v4
-        with:
-          name: chibi-runtime-android
-          path: dist
-      - name: Commit and tag the verified dependency update
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          tag="v$VERSION"
-          git apply --index "$RUNNER_TEMP/chibi-update/dependencies.patch"
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
-            # A retry after publication failed can reuse only the exact candidate.
-            [[ "$(git rev-parse "$tag^{tree}")" == "$(git write-tree)" ]]
-            [[ "$(git rev-parse "$tag^")" == "$GITHUB_SHA" ]]
-            git merge-base --is-ancestor "$tag" origin/main
-          else
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git commit -m "Update Chibi dependencies for $tag"
-            git tag "$tag"
-            git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"
-          fi
-      - name: Publish GitHub Release
+      - name: Open a PR for the independently verified patch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          REVISION: ${{ needs.prepare.outputs.revision }}
+          OLD: ${{ needs.prepare.outputs.previous }}
+          TTS_MODELS: ${{ needs.prepare.outputs.tts-models }}
+          ASR_MODELS: ${{ needs.prepare.outputs.asr-models }}
         run: |
-          tag="v$VERSION"
-          if draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
-            if [[ "$draft" == true ]]; then
-              gh release upload "$tag" dist/* --clobber
-              gh release edit "$tag" --draft=false
-            fi
-          else
-            gh release create "$tag" dist/* --verify-tag --generate-notes
-          fi
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ && "$OLD" =~ ^[0-9a-f]{40}$ ]]
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA" || { echo "main changed; rerun the update."; exit 1; }
+          git show HEAD:.github/scripts/validate-chibi-update.py > "$RUNNER_TEMP/validate-chibi-update.py"
+          git apply --index "$RUNNER_TEMP/chibi-update/dependencies.patch"
+          python3 "$RUNNER_TEMP/validate-chibi-update.py"
+          branch="automation/chibi-${REVISION:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Adapt Android wrappers to Chibi ${REVISION:0:12}"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" \
+            --title "Update Chibi runtime to ${REVISION:0:12}" \
+            --body "Upstream changes: https://github.com/simulacra-inc/chibi-runtime/compare/$OLD...$REVISION
+
+          Copilot adapted the Rust/BoltFFI bindings and Kotlin APIs. The independent build job built the APK and Maven artifacts ran Android JVM tests, compiled instrumentation tests and ran Rust tests with bundled models. See README.md or docs/chibi-upstream-update.md for API changes and review limitations.
+
+          Suggested Android release version: $VERSION (not tagged or published).
+          Validation: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+
+          Review API compatibility, model pins, tests and native lifetime behavior before merging. No auto-merge or release is enabled."
