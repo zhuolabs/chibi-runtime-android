@@ -111,7 +111,18 @@ TTS と ASR の Android モジュールは、`build-logic` の Gradle convention
 
 main への push と pull request でデバッグ署名済みのサンプル APK と、Android 用 AAR 2種を収録した Maven ZIP を作成します。`v0.1.0` 形式のタグでは、同じ成果物を GitHub Release に添付します。
 
-毎日 03:27 UTC（日本時間 12:27）に公式 chibi-runtime の最新コミットとモデルカタログを確認します。差分がある場合は TTS・ASR の固定リビジョンを更新し、ビルドと実モデルを使ったテストが成功してからタグを push して GitHub Release を公開します。初回は `v0.1.0`、以降は最新安定版のパッチ番号を繰り上げます。「Update Chibi dependencies」から手動実行もできます。タグの push 後に公開処理が失敗した場合は、同じ実行の失敗したジョブを再実行できます。
+毎日 03:27 UTC（日本時間 12:27）に公式 chibi-runtime の HEAD と同じコミットのモデルカタログを確認します。差分がある場合、固定リビジョン・モデルを更新し、Copilot CLI が上流 API の差分を調べて Rust/BoltFFI・Kotlin ラッパーやテストを修正します。別のクリーンな runner で APK・Maven ZIP のビルドとAndroid JVM テスト・instrumentation test APK のビルド・通常の Rust テスト・実モデルテストを実行し、成功した候補のみ PR を作成します。未マージの自動更新 PR があれば次の実行をスキップします。「Update Chibi dependencies」から main を選んで手動実行できます。
+
+### 自動追従の設定
+
+- 個人リポジトリ所有者に有効な GitHub Copilot 利用資格・利用枠が必要です。Copilot CLI は `GITHUB_TOKEN` と `copilot-requests: write` を使用するため、追加の Secret は不要です。利用料金は所有者の Copilot に計上されます。
+- Settings → Actions → General → Workflow permissions で **Allow GitHub Actions to create and approve pull requests** を有効にしてください。PR 作成ジョブだけに `contents: write` / `pull-requests: write` を付与します。Copilot ジョブは書き込み権限を持たず、main の定期・手動実行からだけ動作します。
+- 自動作成された PR の通常 CI は GitHub の仕様により承認待ちになることがあります。必要なら PR の Approve workflows to run を押してください。更新 workflow 自体は PR 作成前に独立して検証します。
+- AI は API 差分の分析・修正に利用しますが完全性を保証しません。PR で互換性、追加 API、テスト、モデル、リソース寿命を確認してください。Android 実機・エミュレータのテストは別途実施してください。
+- main への直接 push、自動マージ、タグ作成、リリース公開は自動更新から行いません。レビュー後にマージし、公開したいときは従来どおり `vX.Y.Z` タグを手動で push してください。PR に次の候補バージョンを記載します。
+- Copilot CLI の利用枠を超えた場合や検証が失敗した場合は Actions のログを確認し、原因を解消して再実行してください。
+
+参考: [Copilot CLI in Actions](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli-in-actions)、[CLI programmatic execution](https://docs.github.com/en/copilot/how-tos/copilot-cli/automate-copilot-cli/run-cli-programmatically)。
 
 ## 上流プロジェクト
 
