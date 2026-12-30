@@ -6,7 +6,7 @@ Rust 製の [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime) を�
 
 ## 最新の更新内容
 
-Android **次期リリース（main、未リリース）**。対象上流コミット: https://github.com/simulacra-inc/chibi-runtime/commit/5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d
+Android **v0.1.2**。対象上流コミット: https://github.com/simulacra-inc/chibi-runtime/commit/5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d
 
 ### 追加・変更されたAPI
 
@@ -27,18 +27,16 @@ Android **次期リリース（main、未リリース）**。対象上流コミ�
 
 ## ライブラリの導入
 
-> 以下の API 例は main の開発版を対象としています。公開済みの v0.1.1 は [旧 README](https://github.com/zhuolabs/chibi-runtime-android/blob/v0.1.1/README.md) を参照してください。新 API を試す場合は main をビルドしてローカル Maven に公開してください。
-
 対応端末は API 24以上の `arm64-v8a` または `x86_64`です。
 
 ```kotlin
 dependencies {
-    implementation("io.github.zhuolabs:chibi-tts-android:0.1.2-SNAPSHOT")
-    implementation("io.github.zhuolabs:chibi-asr-android:0.1.2-SNAPSHOT")
+    implementation("io.github.zhuolabs:chibi-tts-android:0.1.2")
+    implementation("io.github.zhuolabs:chibi-asr-android:0.1.2")
 }
 ```
 
-リリース済みバージョンは GitHub Release の Maven ZIP を展開し、展開先をリポジトリに追加します。例:
+[GitHub Release](https://github.com/zhuolabs/chibi-runtime-android/releases/tag/v0.1.2) の Maven ZIP を展開し、展開先をリポジトリに追加します。例:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -50,11 +48,11 @@ dependencyResolutionManagement {
 }
 ```
 
-main の開発版（上記 SNAPSHOT）をローカルで公開する場合:
+ローカルで公開する場合:
 
 ```sh
 ./gradlew :chibi-tts-android:publishToMavenLocal \
-  :chibi-asr-android:publishToMavenLocal -PchibiVersion=0.1.2-SNAPSHOT
+  :chibi-asr-android:publishToMavenLocal -PchibiVersion=0.1.2
 ```
 
 この場合は `mavenLocal()` をリポジトリに追加します。
