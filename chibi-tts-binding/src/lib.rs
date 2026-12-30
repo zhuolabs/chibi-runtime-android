@@ -1,6 +1,9 @@
 mod frontend;
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, atomic::{AtomicBool, Ordering}},
+};
 
 use chibi_core::gguf;
 use chibi_tts::model::{Model as VoiceModel, Options};
@@ -64,6 +67,7 @@ pub struct Speaker {
     reader: Reader,
     words: Mutex<Words>,
     ids: HashMap<String, usize>,
+    timing_callback_active: AtomicBool,
 }
 
 #[boltffi::export]
@@ -90,6 +94,7 @@ impl Speaker {
             reader,
             words: Mutex::new(words),
             ids,
+            timing_callback_active: AtomicBool::new(false),
         })
     }
 
@@ -134,7 +139,7 @@ impl Speaker {
         voice: Option<String>,
         pronunciations: Vec<Pronunciation>,
     ) -> Result<Audio, SynthesisError> {
-        self.synthesize_with_options(text, voice, 1.0, pronunciations, Vec::new())
+        self.synthesize_with_options(text, voice, 1.0, pronunciations)
     }
 
     pub fn synthesize_with_options(
@@ -143,15 +148,37 @@ impl Speaker {
         voice: Option<String>,
         speed: f32,
         pronunciations: Vec<Pronunciation>,
-        timings: Vec<Timing>,
     ) -> Result<Audio, SynthesisError> {
+        self.synthesize_inner(text, voice, speed, pronunciations, None)
+    }
+
+    /// Adjust the predicted frame counts once per synthesized utterance.
+    pub fn synthesize_with_timing(
+        &self,
+        text: String,
+        voice: Option<String>,
+        speed: f32,
+        pronunciations: Vec<Pronunciation>,
+        timing: impl Fn(Timing) -> Vec<usize>,
+    ) -> Result<Audio, SynthesisError> {
+        self.synthesize_inner(text, voice, speed, pronunciations, Some(&timing))
+    }
+}
+
+impl Speaker {
+    fn synthesize_inner(
+        &self,
+        text: String,
+        voice: Option<String>,
+        speed: f32,
+        pronunciations: Vec<Pronunciation>,
+        timing: Option<&dyn Fn(Timing) -> Vec<usize>>,
+    ) -> Result<Audio, SynthesisError> {
+        if self.timing_callback_active.load(Ordering::Acquire) {
+            return Err("Synthesis cannot be re-entered from a timing callback".to_owned().into());
+        }
         if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
             return Err("Speed must be between 0.25 and 4".to_owned().into());
-        }
-        for timing in &timings {
-            if timing.symbols.len() != timing.frames.len() {
-                return Err("A timing override must contain one frame count per symbol".to_owned().into());
-            }
         }
         if text.chars().take(2001).count() > 2000 {
             return Err("読み上げる文章は2000文字以内にしてください。"
@@ -185,7 +212,8 @@ impl Speaker {
         let words = self
             .words
             .lock()
-            .map_err(|_| "Pronunciation dictionary lock poisoned".to_owned())?;
+            .map_err(|_| "Pronunciation dictionary lock poisoned".to_owned())?
+            .clone();
         let normalized: String = text.nfkc().collect();
         let mut samples = Vec::new();
         for sentence in normalized.split_inclusive(['。', '!', '?', '…', '\n']) {
@@ -196,15 +224,18 @@ impl Speaker {
                 &given,
                 &mut samples,
                 &mut |utterance, utterance_symbols, predicted| {
-                    let timing = timings.iter().find(|timing| {
-                        timing.sentence == utterance
-                            && timing.symbols.len() == utterance_symbols.len()
-                            && timing.symbols.iter().zip(utterance_symbols).all(|(a, b)| a == b)
-                    });
-                    match timing {
-                        Some(timing) => Ok(timing.frames.iter().map(|&frames| frames as usize).collect()),
-                        None => Ok(predicted),
-                    }
+                    let durations = if let Some(callback) = timing {
+                        let _guard = TimingCallbackGuard::enter(&self.timing_callback_active)?;
+                        callback(Timing {
+                            sentence: utterance.to_owned(),
+                            symbols: utterance_symbols.to_vec(),
+                            frames: predicted.iter().map(|&frames| frames as u32).collect(),
+                        })
+                    } else {
+                        predicted
+                    };
+                    validate_durations(&durations, utterance_symbols.len(), model.config.max_frames)?;
+                    Ok(durations)
                 },
             )?;
         }
@@ -227,79 +258,6 @@ impl Speaker {
         })
     }
 
-    pub fn timings(
-        &self,
-        text: String,
-        voice: Option<String>,
-        speed: f32,
-        pronunciations: Vec<Pronunciation>,
-    ) -> Result<Vec<Timing>, SynthesisError> {
-        if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
-            return Err("Speed must be between 0.25 and 4".to_owned().into());
-        }
-        if text.chars().take(2001).count() > 2000 {
-            return Err("読み上げる文章は2000文字以内にしてください。"
-                .to_owned()
-                .into());
-        }
-        let model = self.voice.borrow_dependent();
-        let voice = match voice.as_deref() {
-            Some(name) => model
-                .config
-                .voices
-                .iter()
-                .position(|voice| voice == name)
-                .ok_or_else(|| format!("利用できない声です: {name}"))?,
-            None => 0,
-        };
-        let options = Options {
-            voice,
-            speed,
-            pitch_shift: 0.0,
-            pitch_range: 1.0,
-            seed: 0,
-        };
-        let mut given = Words::default();
-        for entry in pronunciations {
-            given.add(
-                &entry.word.nfkc().collect::<String>(),
-                &entry.reading.nfkc().collect::<String>(),
-            )?;
-        }
-        let words = self
-            .words
-            .lock()
-            .map_err(|_| "Pronunciation dictionary lock poisoned".to_owned())?;
-        let normalized: String = text.nfkc().collect();
-        let mut timings = Vec::new();
-        let mut timing_samples = Vec::new();
-        for sentence in normalized.split_inclusive(['。', '!', '?', '…', '\n']) {
-            self.append_sentence(
-                sentence.trim(),
-                &options,
-                &words,
-                &given,
-                &mut timing_samples,
-                &mut |utterance, utterance_symbols, predicted| {
-                    timings.push(Timing {
-                        sentence: utterance.to_owned(),
-                        symbols: utterance_symbols.to_vec(),
-                        frames: predicted.iter().map(|&frames| frames as u32).collect(),
-                    });
-                    Ok(predicted)
-                },
-            )?;
-        }
-        if timing_samples.is_empty() {
-            return Err("読み上げる日本語の文章を入力してください。"
-                .to_owned()
-                .into());
-        }
-        Ok(timings)
-    }
-}
-
-impl Speaker {
     fn append_sentence(
         &self,
         sentence: &str,
@@ -360,8 +318,6 @@ impl Speaker {
                 }
             })
             .collect();
-        let utterance_symbols = symbols;
-        let utterance_symbols_for_timing = utterance_symbols.clone();
         samples.extend(
             model
                 .synthesize(
@@ -370,7 +326,7 @@ impl Speaker {
                     options,
                     None,
                     None,
-                    |predicted| timing(sentence, &utterance_symbols_for_timing, predicted),
+                    |predicted| timing(sentence, &symbols, predicted),
                 )?
                 .audio,
         );
@@ -378,10 +334,65 @@ impl Speaker {
     }
 }
 
+struct TimingCallbackGuard<'a>(&'a AtomicBool);
+
+impl<'a> TimingCallbackGuard<'a> {
+    fn enter(active: &'a AtomicBool) -> Result<Self, String> {
+        active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self(active))
+            .map_err(|_| "A timing callback is already active".to_owned())
+    }
+}
+
+impl Drop for TimingCallbackGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+fn validate_durations(
+    durations: &[usize],
+    token_count: usize,
+    max_frames: usize,
+) -> Result<(), String> {
+    if durations.len() != token_count {
+        return Err("expected a duration for each token".to_owned());
+    }
+    let frames = durations
+        .iter()
+        .try_fold(0usize, |total, &duration| total.checked_add(duration))
+        .ok_or_else(|| "duration total overflow".to_owned())?;
+    if frames == 0 || frames > max_frames {
+        return Err(
+            "the utterance has no frames or more than max_frames: split the text".to_owned(),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, path::PathBuf};
+
+    #[test]
+    fn timing_callback_guard_rejects_reentrancy_and_recovers() {
+        let active = AtomicBool::new(false);
+        let guard = TimingCallbackGuard::enter(&active).unwrap();
+        assert!(TimingCallbackGuard::enter(&active).is_err());
+        drop(guard);
+        assert!(TimingCallbackGuard::enter(&active).is_ok());
+    }
+
+    #[test]
+    fn timing_validation_rejects_mismatched_counts_and_invalid_totals() {
+        assert!(validate_durations(&[1], 2, 10).is_err());
+        assert!(validate_durations(&[], 0, 10).is_err());
+        assert!(validate_durations(&[usize::MAX, 1], 2, 10).is_err());
+        assert!(validate_durations(&[11], 1, 10).is_err());
+        assert!(validate_durations(&[0, 2], 2, 10).is_ok());
+    }
 
     #[test]
     #[ignore = "requires chibi model assets, set CHIBI_MODEL_DIR"]
@@ -479,31 +490,50 @@ mod tests {
 
         assert!(
             speaker
-                .synthesize_with_options("おはようございます。".into(), None, 0.0, Vec::new(), Vec::new())
+                .synthesize_with_options("おはようございます。".into(), None, 0.0, Vec::new())
                 .is_err()
         );
-        let timings = speaker
-            .timings("ああ。".into(), None, 1.25, Vec::new())
-            .unwrap();
-        assert!(!timings.is_empty());
-        assert!(timings.iter().all(|timing| {
-            timing.frames.len() == timing.symbols.len()
-                && timing.frames.iter().all(|&frames| frames <= u32::MAX)
-        }));
-        assert!(
-            speaker
-                .synthesize_with_options(
-                    "ああ。".into(),
-                    None,
-                    1.25,
-                    Vec::new(),
-                    vec![Timing {
-                        sentence: timings[0].sentence.clone(),
-                        symbols: timings[0].symbols.clone(),
-                        frames: Vec::new(),
-                    }],
-                )
-                .is_err()
-        );
+        let text = "ああ。";
+        let baseline = speaker.synthesize_with_options(text.into(), None, 1.25, Vec::new()).unwrap();
+        let callbacks = std::cell::Cell::new(0);
+        let unchanged = speaker.synthesize_with_timing(
+            text.into(), None, 1.25, Vec::new(), |timing| {
+                callbacks.set(callbacks.get() + 1);
+                assert_eq!(timing.sentence, text);
+                assert_eq!(timing.frames.len(), timing.symbols.len());
+                assert!(!timing.frames.is_empty());
+                assert!(speaker.synthesize(text.into(), None).is_err());
+                timing.frames.into_iter().map(|frames| frames as usize).collect()
+            },
+        ).unwrap();
+        assert_eq!(callbacks.get(), 1);
+        assert_eq!(baseline.pcm16, unchanged.pcm16);
+        let lengthened = speaker.synthesize_with_timing(
+            text.into(), None, 1.25, Vec::new(), |timing| {
+                timing.frames.into_iter().map(|frames| frames as usize * 2).collect()
+            },
+        ).unwrap();
+        assert!(lengthened.pcm16.len() > baseline.pcm16.len());
+
+        let calls = std::cell::Cell::new(0);
+        let repeated = speaker.synthesize_with_timing(
+            format!("{text}{text}"), None, 1.25, Vec::new(), |timing| {
+                assert_eq!(timing.sentence, text);
+                calls.set(calls.get() + 1);
+                timing.frames.into_iter().map(|frames| frames as usize * calls.get()).collect()
+            },
+        ).unwrap();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(repeated.pcm16.len(), unchanged.pcm16.len() + lengthened.pcm16.len());
+
+        assert!(speaker.synthesize_with_timing(
+            text.into(), None, 1.25, Vec::new(), |_| Vec::new()
+        ).is_err());
+        assert!(speaker.synthesize_with_timing(
+            text.into(), None, 1.25, Vec::new(), |timing| vec![0; timing.frames.len()]
+        ).is_err());
+        assert_eq!(baseline.pcm16, speaker.synthesize_with_options(
+            text.into(), None, 1.25, Vec::new()
+        ).unwrap().pcm16);
     }
 }

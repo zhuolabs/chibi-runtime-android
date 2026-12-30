@@ -26,6 +26,10 @@ modify CI, scripts, build configuration, licenses or model pins.
 3. Preserve model integrity, AutoCloseable and native resource ownership,
    cancellation and thread safety. Handle errors and invalid inputs safely.
    Avoid reentrant callback deadlocks; inspect actual BoltFFI support.
+   Preserve single-pass TTS timing adjustment via a synchronous callback with
+   sentence, symbols and predicted frame counts; do not regress to a separate
+   synthesis pass to obtain timings. Verify unchanged/adjusted durations,
+   repeated utterances, callback exceptions, and Java/Kotlin use.
 4. Update and add regression tests for new behavior, defaults, invalid inputs
    and lifecycle behavior. Replace obsolete API-specific assertions with
    equivalent tests of new semantics. Ensure existing functionality is

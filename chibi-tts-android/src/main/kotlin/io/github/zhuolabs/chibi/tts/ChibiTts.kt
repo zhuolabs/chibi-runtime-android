@@ -3,7 +3,6 @@ package io.github.zhuolabs.chibi.tts
 import io.github.zhuolabs.chibi.tts.ffi.Pronunciation as NativePronunciation
 import io.github.zhuolabs.chibi.tts.ffi.Speaker
 import io.github.zhuolabs.chibi.tts.ffi.SynthesisError
-import io.github.zhuolabs.chibi.tts.ffi.Timing as NativeTiming
 
 /** Offline Japanese text-to-speech. Load and synthesize on a worker thread. */
 @OptIn(kotlin.ExperimentalUnsignedTypes::class)
@@ -17,7 +16,13 @@ class ChibiTts private constructor(private val speaker: Speaker) : AutoCloseable
     /** A predicted symbol-duration list for one utterance. */
     data class Timing(val sentence: String, val symbols: List<String>, val frames: List<Long>)
 
+    /** Synchronous duration adjustment; return one nonnegative frame count per symbol. */
+    fun interface TimingCallback {
+        fun adjust(timing: Timing): List<Long>
+    }
+
     private var closed = false
+    private var timingCallbackActive = false
 
     /** Milliseconds represented by one model frame. */
     @get:Synchronized
@@ -57,39 +62,13 @@ class ChibiTts private constructor(private val speaker: Speaker) : AutoCloseable
             return speaker.voices()
         }
 
-    /** Returns predicted frame durations for each split utterance at [speed]. */
-    @Synchronized
-    fun timings(
-        text: String,
-        voice: String? = null,
-        speed: Float = 1.0f,
-        words: List<Pronunciation> = emptyList(),
-    ): List<Timing> {
-        ensureOpen()
-        validateSpeed(speed)
-        return try {
-            speaker.timings(
-                text,
-                voice,
-                speed,
-                words.map { NativePronunciation(it.word, it.reading) },
-            ).map { timing ->
-                Timing(
-                    timing.sentence,
-                    timing.symbols,
-                    timing.frames.map { it.toLong() },
-                )
-            }
-        } catch (error: SynthesisError.Failed) {
-            throw IllegalArgumentException(error.reason, error)
-        }
-    }
-
     /**
      * Synthesizes up to 2,000 characters.
      *
      * [speed] is 0.25 to 4.0, where 1.0 is normal speed.
-     * [timings] contains frame counts obtained from [timings] and optionally changed by the app.
+     * [timing] is called synchronously for each utterance after duration prediction.
+     * Return one frame count per symbol (or the original frames to preserve timing).
+     * Do not call methods on this instance from the callback.
      */
     @JvmOverloads
     @Synchronized
@@ -98,43 +77,52 @@ class ChibiTts private constructor(private val speaker: Speaker) : AutoCloseable
         voice: String? = null,
         speed: Float = 1.0f,
         words: List<Pronunciation> = emptyList(),
-        timings: List<Timing> = emptyList(),
+        timing: TimingCallback? = null,
     ): Audio {
         ensureOpen()
         validateSpeed(speed)
-        timings.forEach { timing ->
-            require(timing.frames.size == timing.symbols.size) {
-                "A timing override must contain one frame count per symbol"
-            }
-            require(timing.frames.all { it >= 0 }) {
-                "Frame counts must be non-negative whole numbers"
-            }
-            require(timing.frames.all { it <= UInt.MAX_VALUE.toLong() }) {
-                "Frame counts must fit in an unsigned 32-bit integer"
-            }
-        }
+        val pronunciations = words.map { NativePronunciation(it.word, it.reading) }
+        var callbackFailure: Throwable? = null
         return try {
-            val audio = speaker.synthesizeWithOptions(
-                text,
-                voice,
-                speed,
-                words.map { NativePronunciation(it.word, it.reading) },
-                timings.map { timing ->
-                    NativeTiming(
-                        timing.sentence,
-                        timing.symbols,
-                        UIntArray(timing.frames.size) { index -> timing.frames[index].toUInt() },
-                    )
-                },
-            )
+            val audio = if (timing == null) {
+                speaker.synthesizeWithOptions(text, voice, speed, pronunciations)
+            } else {
+                speaker.synthesizeWithTiming(text, voice, speed, pronunciations) { predicted ->
+                    timingCallbackActive = true
+                    try {
+                        val input = Timing(
+                            predicted.sentence,
+                            predicted.symbols.toList(),
+                            predicted.frames.map { it.toLong() },
+                        )
+                        val frames = timing.adjust(input)
+                        require(frames.size == predicted.frames.size) {
+                            "A timing callback must return one frame count per symbol"
+                        }
+                        require(frames.all { it in 0L..UInt.MAX_VALUE.toLong() }) {
+                            "Frame counts must be non-negative and fit in an unsigned 32-bit integer"
+                        }
+                        ULongArray(frames.size) { frames[it].toULong() }
+                    } catch (error: Throwable) {
+                        // Never let a user exception cross the native callback boundary.
+                        callbackFailure = error
+                        ULongArray(0)
+                    } finally {
+                        timingCallbackActive = false
+                    }
+                }
+            }
+            callbackFailure?.let { throw it }
             Audio(audio.pcm16, audio.sampleRate.toInt())
         } catch (error: SynthesisError.Failed) {
+            callbackFailure?.let { throw it }
             throw IllegalArgumentException(error.reason, error)
         }
     }
 
     @Synchronized
     override fun close() {
+        check(!timingCallbackActive) { "ChibiTts cannot be closed from a timing callback" }
         if (!closed) {
             closed = true
             speaker.close()
@@ -143,6 +131,7 @@ class ChibiTts private constructor(private val speaker: Speaker) : AutoCloseable
 
     private fun ensureOpen() {
         check(!closed) { "ChibiTts is closed" }
+        check(!timingCallbackActive) { "ChibiTts cannot be re-entered from a timing callback" }
     }
 
     private fun validateSpeed(speed: Float) {
