@@ -50,6 +50,14 @@ pub struct Pronunciation {
     pub reading: String,
 }
 
+/// Predicted symbol durations for one synthesized utterance.
+#[boltffi::data]
+pub struct Timing {
+    pub sentence: String,
+    pub symbols: Vec<String>,
+    pub frames: Vec<u32>,
+}
+
 #[boltffi::export]
 pub struct Speaker {
     voice: Voice,
@@ -89,6 +97,11 @@ impl Speaker {
         self.voice.borrow_dependent().config.voices.clone()
     }
 
+    pub fn frame_ms(&self) -> f64 {
+        let model = self.voice.borrow_dependent();
+        1000.0 * model.config.hop as f64 / model.config.sample_rate as f64
+    }
+
     pub fn add_word(&self, word: String, reading: String) -> Result<(), SynthesisError> {
         let mut words = self
             .words
@@ -121,6 +134,25 @@ impl Speaker {
         voice: Option<String>,
         pronunciations: Vec<Pronunciation>,
     ) -> Result<Audio, SynthesisError> {
+        self.synthesize_with_options(text, voice, 1.0, pronunciations, Vec::new())
+    }
+
+    pub fn synthesize_with_options(
+        &self,
+        text: String,
+        voice: Option<String>,
+        speed: f32,
+        pronunciations: Vec<Pronunciation>,
+        timings: Vec<Timing>,
+    ) -> Result<Audio, SynthesisError> {
+        if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
+            return Err("Speed must be between 0.25 and 4".to_owned().into());
+        }
+        for timing in &timings {
+            if timing.symbols.len() != timing.frames.len() {
+                return Err("A timing override must contain one frame count per symbol".to_owned().into());
+            }
+        }
         if text.chars().take(2001).count() > 2000 {
             return Err("読み上げる文章は2000文字以内にしてください。"
                 .to_owned()
@@ -138,7 +170,7 @@ impl Speaker {
         };
         let options = Options {
             voice,
-            speed: 1.0,
+            speed,
             pitch_shift: 0.0,
             pitch_range: 1.0,
             seed: 0,
@@ -157,7 +189,24 @@ impl Speaker {
         let normalized: String = text.nfkc().collect();
         let mut samples = Vec::new();
         for sentence in normalized.split_inclusive(['。', '!', '?', '…', '\n']) {
-            self.append_sentence(sentence.trim(), &options, &words, &given, &mut samples)?;
+            self.append_sentence(
+                sentence.trim(),
+                &options,
+                &words,
+                &given,
+                &mut samples,
+                &mut |utterance, utterance_symbols, predicted| {
+                    let timing = timings.iter().find(|timing| {
+                        timing.sentence == utterance
+                            && timing.symbols.len() == utterance_symbols.len()
+                            && timing.symbols.iter().zip(utterance_symbols).all(|(a, b)| a == b)
+                    });
+                    match timing {
+                        Some(timing) => Ok(timing.frames.iter().map(|&frames| frames as usize).collect()),
+                        None => Ok(predicted),
+                    }
+                },
+            )?;
         }
         if samples.is_empty() {
             return Err("読み上げる日本語の文章を入力してください。"
@@ -177,6 +226,77 @@ impl Speaker {
             sample_rate: self.voice.borrow_dependent().config.sample_rate as u32,
         })
     }
+
+    pub fn timings(
+        &self,
+        text: String,
+        voice: Option<String>,
+        speed: f32,
+        pronunciations: Vec<Pronunciation>,
+    ) -> Result<Vec<Timing>, SynthesisError> {
+        if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
+            return Err("Speed must be between 0.25 and 4".to_owned().into());
+        }
+        if text.chars().take(2001).count() > 2000 {
+            return Err("読み上げる文章は2000文字以内にしてください。"
+                .to_owned()
+                .into());
+        }
+        let model = self.voice.borrow_dependent();
+        let voice = match voice.as_deref() {
+            Some(name) => model
+                .config
+                .voices
+                .iter()
+                .position(|voice| voice == name)
+                .ok_or_else(|| format!("利用できない声です: {name}"))?,
+            None => 0,
+        };
+        let options = Options {
+            voice,
+            speed,
+            pitch_shift: 0.0,
+            pitch_range: 1.0,
+            seed: 0,
+        };
+        let mut given = Words::default();
+        for entry in pronunciations {
+            given.add(
+                &entry.word.nfkc().collect::<String>(),
+                &entry.reading.nfkc().collect::<String>(),
+            )?;
+        }
+        let words = self
+            .words
+            .lock()
+            .map_err(|_| "Pronunciation dictionary lock poisoned".to_owned())?;
+        let normalized: String = text.nfkc().collect();
+        let mut timings = Vec::new();
+        let mut timing_samples = Vec::new();
+        for sentence in normalized.split_inclusive(['。', '!', '?', '…', '\n']) {
+            self.append_sentence(
+                sentence.trim(),
+                &options,
+                &words,
+                &given,
+                &mut timing_samples,
+                &mut |utterance, utterance_symbols, predicted| {
+                    timings.push(Timing {
+                        sentence: utterance.to_owned(),
+                        symbols: utterance_symbols.to_vec(),
+                        frames: predicted.iter().map(|&frames| frames as u32).collect(),
+                    });
+                    Ok(predicted)
+                },
+            )?;
+        }
+        if timing_samples.is_empty() {
+            return Err("読み上げる日本語の文章を入力してください。"
+                .to_owned()
+                .into());
+        }
+        Ok(timings)
+    }
 }
 
 impl Speaker {
@@ -187,6 +307,7 @@ impl Speaker {
         words: &Words,
         given: &Words,
         samples: &mut Vec<f32>,
+        timing: &mut impl FnMut(&str, &[String], Vec<usize>) -> Result<Vec<usize>, String>,
     ) -> Result<(), String> {
         if !sentence.chars().any(char::is_alphanumeric) {
             return Ok(());
@@ -210,8 +331,8 @@ impl Speaker {
                         .unwrap_or_else(|| "The reading exceeds the model limit".into()));
                 };
                 let (first, second) = sentence.split_at(split);
-                self.append_sentence(first, options, words, given, samples)?;
-                return self.append_sentence(second, options, words, given, samples);
+                self.append_sentence(first, options, words, given, samples, timing)?;
+                return self.append_sentence(second, options, words, given, samples, timing);
             }
         };
         if layer.symbols.len() <= 3 {
@@ -239,7 +360,20 @@ impl Speaker {
                 }
             })
             .collect();
-        samples.extend(model.synthesize(&ids, &pitch, options, None, None)?.audio);
+        let utterance_symbols = symbols;
+        let utterance_symbols_for_timing = utterance_symbols.clone();
+        samples.extend(
+            model
+                .synthesize(
+                    &ids,
+                    &pitch,
+                    options,
+                    None,
+                    None,
+                    |predicted| timing(sentence, &utterance_symbols_for_timing, predicted),
+                )?
+                .audio,
+        );
         Ok(())
     }
 }
@@ -340,6 +474,35 @@ mod tests {
         assert!(
             speaker
                 .synthesize("おはようございます。".into(), Some("unknown".into()))
+                .is_err()
+        );
+
+        assert!(
+            speaker
+                .synthesize_with_options("おはようございます。".into(), None, 0.0, Vec::new(), Vec::new())
+                .is_err()
+        );
+        let timings = speaker
+            .timings("ああ。".into(), None, 1.25, Vec::new())
+            .unwrap();
+        assert!(!timings.is_empty());
+        assert!(timings.iter().all(|timing| {
+            timing.frames.len() == timing.symbols.len()
+                && timing.frames.iter().all(|&frames| frames <= u32::MAX)
+        }));
+        assert!(
+            speaker
+                .synthesize_with_options(
+                    "ああ。".into(),
+                    None,
+                    1.25,
+                    Vec::new(),
+                    vec![Timing {
+                        sentence: timings[0].sentence.clone(),
+                        symbols: timings[0].symbols.clone(),
+                        frames: Vec::new(),
+                    }],
+                )
                 .is_err()
         );
     }

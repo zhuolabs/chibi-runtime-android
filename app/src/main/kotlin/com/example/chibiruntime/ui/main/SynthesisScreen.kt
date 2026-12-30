@@ -17,6 +17,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +65,7 @@ fun SynthesisScreen() {
 
     var voices by remember { mutableStateOf(emptyList<String>()) }
     var selectedVoice by rememberSaveable { mutableStateOf<String?>(null) }
+    var speed by rememberSaveable { mutableStateOf(1.0f) }
     var loadingModel by remember { mutableStateOf(false) }
 
     fun loadModel() {
@@ -110,6 +112,12 @@ fun SynthesisScreen() {
                         )
                     }
                 }
+                Text("速度  ${"%.2f".format(speed)}x")
+                Slider(
+                    value = speed,
+                    onValueChange = { speed = it },
+                    valueRange = 0.25f..4.0f,
+                )
             }
             OutlinedTextField(
                 value = text,
@@ -133,7 +141,7 @@ fun SynthesisScreen() {
                                 status = "音声を合成中"
                                 val (audio, elapsedMs) = withContext(Dispatchers.Default) {
                                     val start = TimeSource.Monotonic.markNow()
-                                    val audio = speaker.synthesize(input, voice)
+                                    val audio = speaker.synthesize(input, voice = voice, speed = speed)
                                     audio to start.elapsedNow().inWholeMilliseconds
                                 }
                                 milliseconds = elapsedMs

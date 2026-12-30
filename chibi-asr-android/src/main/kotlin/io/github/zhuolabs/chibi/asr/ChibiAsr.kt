@@ -6,18 +6,31 @@ import io.github.zhuolabs.chibi.asr.ffi.Recognizer
 /** Offline Japanese speech recognition. Load and recognize on a worker thread. */
 class ChibiAsr private constructor(private val recognizer: Recognizer) : AutoCloseable {
     data class Result(val text: String, val kana: String)
+    private var closed = false
 
     /** Recognizes up to 30 seconds of mono, 16 kHz, signed little-endian PCM16. */
     @Synchronized
-    fun recognize(pcm16: ByteArray): Result = try {
+    fun recognize(pcm16: ByteArray): Result {
+        ensureOpen()
+        return try {
         val result = recognizer.recognize(pcm16)
         Result(result.text, result.kana)
-    } catch (error: RecognitionError.Failed) {
+        } catch (error: RecognitionError.Failed) {
         throw IllegalArgumentException(error.reason, error)
+        }
     }
 
     @Synchronized
-    override fun close() = recognizer.close()
+    override fun close() {
+        if (!closed) {
+            closed = true
+            recognizer.close()
+        }
+    }
+
+    private fun ensureOpen() {
+        check(!closed) { "ChibiAsr is closed" }
+    }
 
     companion object {
         const val SAMPLE_RATE = 16_000
