@@ -41,6 +41,20 @@ val alternative = tts.synthesize("今日はいい天気ですね。", voice = "m
 
 同梱モデルには `yamato`（既定）と `mio` が入っています。利用できる声の名前は `tts.voices` から取得できます。
 
+上流で予測したモーラ単位の長さを調整する場合は `synthesizeWithTiming` を使えます。既存の `synthesize` のシグネチャと既定音声は変わりません。
+
+```kotlin
+ChibiTts.load().use { tts ->
+    val audio = tts.synthesizeWithTiming(
+        "今日はいい天気ですね。",
+        ChibiTts.TimingCallback { predictedFrames -> predictedFrames },
+    )
+    val samplesPerFrame = tts.frameHopSamples
+}
+```
+
+コールバックは合成スレッド上でチャンクごとに同期実行されます。入力と同じ要素数の、負でないフレーム数を返してください。合計フレーム数はモデル上限以内で、0 にはできません。コールバック中に同じ `ChibiTts` を呼び出さないでください。`frameHopSamples` は1フレームあたりの出力サンプル数です。
+
 ### 読み・アクセントの指定
 
 `ChibiTts` のインスタンスに単語を登録するか、合成ごとに読みを指定できます。
@@ -73,6 +87,8 @@ println(result.kana)
 ```
 
 `load()` は同梱モデルを Java リソースから読み込みます。モデルの初期化と推論はワーカースレッドで実行し、初期化したインスタンスは再利用でき、使用後は `close()` で解放します。
+
+上流更新の API 差分、互換性、移行例、検証結果は [docs/chibi-upstream-update.md](docs/chibi-upstream-update.md) を参照してください。
 
 ## モジュールとサンプル
 
