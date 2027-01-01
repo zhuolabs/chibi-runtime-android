@@ -6,24 +6,23 @@ Rust 製の [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime) を�
 
 ## 最新の更新内容
 
-Android **v0.1.2**。対象上流コミット: https://github.com/simulacra-inc/chibi-runtime/commit/5108208f8384fe90f5bcc4cec58a6d9a9b08fb5d
+Android **v0.1.3**。対象上流コミット: https://github.com/simulacra-inc/chibi-runtime/commit/68ef4f982ff9c1d24f2bd9304882aa348679d175
 
 ### 追加・変更されたAPI
 
-- TTS のタイミング調整を同期コールバック `TimingCallback` に変更しました。発話ごとの予測フレームを受け取り、その場で変更できるため、事前の音声合成は不要です。
-- `speed`（既定 `1.0`、範囲 `0.25`〜`4.0`）、`frameMs`、読み・アクセント指定は維持しています。
-- ASR の API に変更はありません。
+- 上流に追加された ASR-v2 はビーム幅・単語バイアス・フィラー制御とチャンク逐次認識を提供します。既存の ASR-v1 とは別モデル形式・別モデルファイルのエンジンです。現在の固定モデルピンに ASR-v2 の重みがないため、この Android リリースでは公開せず、[音声認識](#音声認識)の既存 API を維持します。
+- 上流の MaAI 会話ターン・相づち・うなずき推定も新しい3モデルを必要とするため、Android API には含めません。
+- TTS の公開 API に変更はありません。既存の同期タイミング調整 `TimingCallback` は発話ごとに予測フレームを受け取り、その場で変更できます。詳細は[読み上げ速度とタイミング](#読み上げ速度とタイミング)を参照してください。
 
 ### 移行方法
 
-- v0.1.1 の `timings()` と `synthesize(..., timings = ...)` は廃止しました。代わりに `synthesize(text, timing = ...)` または末尾ラムダを使用してください。詳細は「[読み上げ速度とタイミング](#読み上げ速度とタイミング)」を参照してください。
-- タイミングを指定しない通常の合成は従来どおりです。
+- 既存の Android TTS / ASR-v1 API に移行作業はありません。ASR-v2 と MaAI は追加の別 API としてもまだ提供していないため、今回の更新で呼び出しコードを変更する必要はありません。
 
 ### 未対応・制約
 
-- コールバックは合成スレッドで同期的に実行されます。同一インスタンスをコールバック内から再操作しないでください。
-- Android instrumentation test は実機またはエミュレータでの確認が必要です。
-- 推論中のキャンセルは公開 API では扱えません。モデルのロードと推論はワーカースレッドで実行してください。
+- ASR-v2 の int8 / int4 モデルと MaAI のモデルは現在の固定 Android モデルピンに含まれず、形式・配布元・ライセンスを確認していない重みは追加していません。対応はモデルの検証済みピンが用意されてから行います。
+- TTS タイミングコールバックは合成スレッドで同期的に実行されます。同一インスタンスをコールバック内から再操作しないでください。推論中のキャンセルは公開 API では扱えないため、モデルのロードと推論はワーカースレッドで実行してください。
+- Android instrumentation test は APK に組み立てますが、実機またはエミュレータでは実行していません。
 
 ## ライブラリの導入
 
@@ -31,12 +30,12 @@ Android **v0.1.2**。対象上流コミット: https://github.com/simulacra-inc/
 
 ```kotlin
 dependencies {
-    implementation("io.github.zhuolabs:chibi-tts-android:0.1.2")
-    implementation("io.github.zhuolabs:chibi-asr-android:0.1.2")
+    implementation("io.github.zhuolabs:chibi-tts-android:0.1.3")
+    implementation("io.github.zhuolabs:chibi-asr-android:0.1.3")
 }
 ```
 
-[GitHub Release](https://github.com/zhuolabs/chibi-runtime-android/releases/tag/v0.1.2) の Maven ZIP を展開し、展開先をリポジトリに追加します。例:
+[GitHub Release](https://github.com/zhuolabs/chibi-runtime-android/releases/tag/v0.1.3) の Maven ZIP を展開し、展開先をリポジトリに追加します。例:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -52,7 +51,7 @@ dependencyResolutionManagement {
 
 ```sh
 ./gradlew :chibi-tts-android:publishToMavenLocal \
-  :chibi-asr-android:publishToMavenLocal -PchibiVersion=0.1.2
+  :chibi-asr-android:publishToMavenLocal -PchibiVersion=0.1.3
 ```
 
 この場合は `mavenLocal()` をリポジトリに追加します。
